@@ -201,13 +201,32 @@ class CanvasState(
     val zoomWindow = ZoomWindow()
 
     /**
+     * Whether the zoom window may be shown at all: it magnifies a *page*, so it is the paged
+     * canvas's alone. The host clears it while an infinite canvas is open in this pane; a box that
+     * is up goes away with it, and [layoutZoomWindow] refuses to lay out or place one, so nothing
+     * can bring it back until the flag is set again.
+     */
+    var zoomWindowAllowed = true
+        set(value) {
+            field = value
+            if (!value) {
+                // Put the box away and forget the page it pointed at: the pane it belonged to is
+                // not showing, so both are stale the moment it is allowed again.
+                zoomWindow.visible = false
+                zoomWindow.forgetPage()
+            }
+        }
+
+    /**
      * Lay the zoom window's box out in the viewport as it stands now: its size, its target's with it,
      * and its magnification for this view's zoom. The box's page is re-read from the layout first, so
      * a page inserted, deleted or rotated, or a change of viewing mode, never leaves the target
      * hanging off a rect its page has moved away from. A box that is shown without a target is placed
-     * on the page in view.
+     * on the page in view. A box this canvas may not show ([zoomWindowAllowed]) is not laid out at
+     * all, so no size, target or page can be left behind for it.
      */
     fun layoutZoomWindow() {
+        if (!zoomWindowAllowed) return
         val zw = zoomWindow
         if (zw.pageIndex >= 0) {
             val pr = pageRects.getOrNull(zw.pageIndex)
@@ -223,6 +242,7 @@ class CanvasState(
      * viewport) has no size to place, so it waits for the layout to come.
      */
     fun placeZoomWindowOnPageInView() {
+        if (!zoomWindowAllowed) return
         val zw = zoomWindow
         if (zw.boxWidthPx <= 0.0 || zw.boxHeightPx <= 0.0) return
         val i = pageInView() ?: return

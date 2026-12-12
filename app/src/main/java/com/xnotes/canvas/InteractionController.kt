@@ -411,6 +411,12 @@ class InteractionController(
     /** Whether the live stroke is being written into the zoom window's box rather than on the page. */
     private val inZoomBox: Boolean get() = boxedStroke != null && boxedStroke === liveStroke
 
+    /** Whether the current erase began in the box: it rubs out the ink the box shows, and no other. */
+    private var boxedErase = false
+
+    /** Whether the shape being dragged began in the box: its far end is mapped through the box too. */
+    private var boxedShape = false
+
     /** Device px per content px on the surface a stroke is written on: the box's own magnification
      *  for one written through the box, the view's zoom for ink drawn straight on the page. */
     private fun surfaceScaleFor(boxed: Boolean): Double =
@@ -712,12 +718,23 @@ class InteractionController(
 
     fun zoomWindowVisible(): Boolean = state.zoomWindow.visible
 
+    /** Whether viewport [v] lies in the zoom window's box, laid out as the viewport stands now. */
+    private fun boxHolds(v: Pt): Boolean {
+        if (!state.zoomWindow.visible) return false
+        state.layoutZoomWindow()
+        return state.zoomWindow.boxContains(v)
+    }
+
     /**
      * Toggle the magnified writing box. Each time it is shown it lays itself out in the viewport and
      * places its target where the page is showing, so the box magnifies what the eye is already on
      * rather than wherever it was left before the note was scrolled.
+     *
+     * The box magnifies a page, so a pane showing an infinite canvas refuses it outright
+     * ([CanvasState.zoomWindowAllowed]): nothing is armed that could never be shown.
      */
     fun toggleZoomWindow() {
+        if (!state.zoomWindowAllowed) return
         val zw = state.zoomWindow
         zw.visible = !zw.visible
         if (zw.visible) {
@@ -725,6 +742,8 @@ class InteractionController(
             state.placeZoomWindowOnPageInView()  // each showing lands on the page the eye is on
         } else {
             boxedStroke = null
+            boxedErase = false
+            boxedShape = false
         }
         requestRender()
     }
@@ -938,8 +957,7 @@ class InteractionController(
         // A press inside the zoom window's box is the box's, not the paper's: it covers a spot whose
         // own content lies somewhere else on the page, so hit-testing through it would grab whatever
         // happens to be behind it. It is taken here, before the ruler, a selection or PDF text can.
-        state.layoutZoomWindow()
-        val boxPress = !readOnly && state.zoomWindow.visible && state.zoomWindow.boxContains(Pt(vx, vy))
+        val boxPress = !readOnly && boxHolds(Pt(vx, vy))
 
         // A press off the box while editing. With a finger we defer: a tap commits (re-arming the
         // prior tool), a drag scrolls the page with the edit kept live (decided in handleUp's PAN
@@ -969,8 +987,22 @@ class InteractionController(
             when {
                 // The box is a writing surface: an ink pen draws into its target, magnified.
                 effectiveTool.isStroke -> beginDraw(content, resolvePressure(e, 0, toolType), effectiveTool, e.eventTime, Pt(vx, vy))
-                // Moving the page is harmless under the box; everything else (eraser, select, lasso,
-                // shapes, tape, text) is swallowed rather than applied to the paper behind it.
+                // The eraser rubs out what the box shows, mapped into the page it points at. It can
+                // never reach the page behind the box: beginErase decides the surface, and eraseAt
+                // refuses a point that is not mapped through the box.
+                effectiveTool == Tool.ERASER -> {
+                    clearSelection()
+                    erasingWithFinger = toolType == MotionEvent.TOOL_TYPE_FINGER
+                    beginErase(vx, vy)
+                }
+                // A plain shape drag is drawn through the box as well, so its far end follows the
+                // magnified target instead of snapping to paper the box hides. Free-polygon taps
+                // and connector shapes are page gestures, so the box swallows those.
+                effectiveTool == Tool.SHAPE && !shapeConfig.placesCorners && shapeConfig.connector == null ->
+                    beginShape(state.zoomWindow.boxToContent(Pt(vx, vy)), boxed = true)
+                // Moving the page is harmless under the box; everything else (select, lasso, tape,
+                // text, ruler, PDF text, long press) is swallowed rather than applied to the paper
+                // behind it.
                 effectiveTool == Tool.PAN -> beginPan(vx, vy)
                 else -> mode = PointerMode.IDLE
             }
@@ -1197,7 +1229,7 @@ class InteractionController(
             PointerMode.TRANSFORM -> extendTransform(content)
             PointerMode.VERTEX -> extendVertex(content)
             PointerMode.POLYGON -> showPolygonDraft(content)
-            PointerMode.SHAPE -> extendShape(content)
+            PointerMode.SHAPE -> extendShape(content, Pt(vx, vy))
             PointerMode.TAPE -> extendTape(content)
             PointerMode.ROOM -> insertSpace.drag(content, Pt(vx, vy))
             PointerMode.ROOM_BUTTON -> if (Pt(vx, vy).distanceTo(roomButtonAt) > TAP_SLOP) { roomButton = null; mode = PointerMode.IDLE }
@@ -1259,9 +1291,12 @@ class InteractionController(
                     if (textCleared) pdfText?.clear()
                     // A finger tap (no drag) that didn't just halt a glide, landing off the current
                     // selection, dismisses it — the finger's counterpart to the stylus's empty-tap clear.
+                    // A pan that began in the box never acts on the page behind it: no corner tap,
+                    // no link, no markup. The finger was on the box, not on that paper.
+                    val pageTap = tap && !boxHolds(panDownViewport)
                     val finger = e.getToolType(idx) == MotionEvent.TOOL_TYPE_FINGER
-                    val cornerHandled = !textCleared && tap && !putAway && finger && state.overscrollY <= 0.0 && tryBookmarkCorner(upViewport)
-                    val linkHandled = !textCleared && !cornerHandled && tap && state.overscrollY <= 0.0 && tryLinkTap(content)
+                    val cornerHandled = !textCleared && pageTap && !putAway && finger && state.overscrollY <= 0.0 && tryBookmarkCorner(upViewport)
+                    val linkHandled = !textCleared && !cornerHandled && pageTap && state.overscrollY <= 0.0 && tryLinkTap(content)
                     if (tap && !putAway && !textCleared && !cornerHandled && !linkHandled && !hasSelection && e.eventTime - e.downTime < LONG_PRESS_MS) onBareTap?.invoke()
                     when {
                         textCleared || linkHandled || cornerHandled -> Unit
@@ -1728,12 +1763,29 @@ class InteractionController(
      * straight on the page: only a stroke written through the box, on the page it points at, steps it.
      */
     private fun followZoomWindow(stroke: Stroke, pageIndex: Int) {
-        val zw = state.zoomWindow
         val end = stroke.samples.lastOrNull() ?: return
-        // Samples are in the page's space; the box works in content space.
-        val x = state.fromPageSpace(pageIndex, Pt(end.x, end.y)).x
-        if (zw.advanceFor(inZoomBox, pageIndex, x) == ZoomAdvance.NONE) return
+        advanceZoomWindow(inZoomBox, pageIndex, Pt(end.x, end.y))
+    }
+
+    /**
+     * Step the box on after [boxed] writing that committed [end] (a point in page space) on
+     * [pageIndex]. The box works in content space, on the page it points at, and only for a point
+     * inside its own target: ink on the page, on another line or on another page leaves it alone.
+     */
+    private fun advanceZoomWindow(boxed: Boolean, pageIndex: Int, end: Pt) {
+        val zw = state.zoomWindow
+        if (!boxed || zw.pageIndex != pageIndex) return
+        if (state.pageRects.getOrNull(pageIndex) == null) return
+        val at = state.fromPageSpace(pageIndex, end)
+        if (zw.advanceFor(boxed = true, strokePage = pageIndex, x = at.x, y = at.y) == ZoomAdvance.NONE) return
         requestRender()
+    }
+
+    /** Where a recognized item's pen lifted, in its page's space; null for a kind without an end. */
+    private fun snapEndInPage(item: CanvasItem): Pt? = when (item) {
+        is ShapeItem -> item.end
+        is Stroke -> item.samples.lastOrNull()?.let { Pt(it.x, it.y) }
+        else -> null
     }
 
     /** Pen-up sample reduction: like the capture gate, the tolerance is screen-space — viewport
@@ -1802,6 +1854,10 @@ class InteractionController(
     /** Swap the live [stroke] for [item], as one undoable add, and select it. */
     private fun commitSnapped(stroke: Stroke, pageIndex: Int, item: CanvasItem) {
         val page = state.document.pages.getOrNull(pageIndex) ?: return
+        // A shape snapped from a stroke written through the box belongs to the box's page, and the
+        // box steps on from it as it would from the ink; the end is read before the stroke is gone.
+        val boxed = inZoomBox
+        val end = snapEndInPage(item)
         page.items.add(item)
         state.appendToCache(page, item)
         history.push(AddItem(page, item))
@@ -1809,6 +1865,7 @@ class InteractionController(
         // The stroke was never added to the page, so clearing liveStroke makes the live ink preview
         // vanish the instant it snaps; the eventual pen-up in endDraw then commits nothing.
         liveStroke = null
+        boxedStroke = null
         dwellEligible = false
         cancelDwell()
         // Auto-select the new shape so it can be resized right away. The menu only shows once the
@@ -1817,6 +1874,7 @@ class InteractionController(
         snappedSelectionPendingMenu = true
         onContentChanged()
         onHaptic()
+        if (end != null) advanceZoomWindow(boxed, pageIndex, end)
         requestRender()
     }
 
@@ -1830,7 +1888,9 @@ class InteractionController(
         if (!eraser.scribbleErase || !stroke.tool.isStroke || stroke.tool == Tool.HIGHLIGHTER) return false
         if (crossedSegments.isNotEmpty()) return false // it ran across a page edge
         val page = state.document.pages.getOrNull(pageIndex) ?: return false
-        val dpPerUnit = state.zoom / state.devicePxPerDp
+        // The scribble is judged on the surface it was written on: the box magnifies, so its own
+        // scale stands in for the view's zoom.
+        val dpPerUnit = surfaceScaleFor(inZoomBox) / state.devicePxPerDp
         val path = List(stroke.sampleCount) { Pt(stroke.xAt(it), stroke.yAt(it)) }
         val passes = Scribble.passes(path, dpPerUnit) ?: return false
         val radius = stroke.config.baseWidth / 2.0 + Scribble.TOUCH_DP / dpPerUnit
@@ -1874,10 +1934,11 @@ class InteractionController(
     // --- ERASE ---
 
     // SCALE off: hold the eraser at a constant on-screen size by shrinking its content-space
-    // radius as you zoom in (both the hit-test and the cursor circle derive from this).
-    private fun eraserRadius(): Double {
+    // radius as you zoom in (both the hit-test and the cursor circle derive from this). The scale
+    // is the surface's, so a rub through the box measures in the box's magnification, not the view's.
+    private fun eraserRadius(surfaceScale: Double = state.zoom): Double {
         val cfg = configFor(Tool.ERASER)
-        return if (cfg.scale) cfg.baseWidth else cfg.baseWidth / state.zoom
+        return if (cfg.scale) cfg.baseWidth else cfg.baseWidth / surfaceScale
     }
 
     private fun areaErase(): Boolean = configFor(Tool.ERASER).eraseMode == EraseMode.AREA
@@ -1887,20 +1948,43 @@ class InteractionController(
         eraseSnapshots.clear()
         eraseMarkups.clear()
         eraseUnfilled.clear()
+        state.layoutZoomWindow()
+        // The surface a rub is on is decided here, at the press: inside the box it is the page the
+        // box shows, magnified; anywhere else the page under the pen.
+        boxedErase = state.zoomWindow.boxedPoint(Pt(vx, vy)) != null
         mode = PointerMode.ERASE
         eraseAt(vx, vy)
     }
 
     private fun eraseAt(vx: Double, vy: Double) {
         eraserCursor = Pt(vx, vy)
-        val content = state.viewportToContent(Pt(vx, vy))
-        val radius = eraserRadius()
+        val zw = state.zoomWindow
+        val at = Pt(vx, vy)
+        val mapped = zw.boxedPoint(at)
+        // A rub belongs to the surface it began on. One that began in the box rubs the ink the box
+        // shows; one that began on the page stops at the box's edge, since the page under it is
+        // hidden and rubbing there would destroy ink the writer cannot see.
+        val content: Pt = if (boxedErase) {
+            mapped ?: run { requestRender(); return }
+        } else {
+            if (zw.visible && zw.boxContains(at)) {
+                requestRender()
+                return
+            }
+            state.viewportToContent(at)
+        }
+        val radius = eraserRadius(if (boxedErase) zw.magnification else state.zoom)
         val eraserBox = Rect(content.x - radius, content.y - radius, radius * 2, radius * 2)
         val area = areaErase()
         var changed = false
-        val drawable = state.drawablePageRange()
-        for (pi in state.document.pages.indices) {
-            if (pi !in drawable) continue // a hidden paginated neighbour can't be erased
+        // A boxed rub reaches only the page the box points at, on screen or not; an ordinary one
+        // reaches the pages the view is showing.
+        val pages: IntRange = when {
+            !boxedErase -> state.drawablePageRange()
+            state.pageRects.getOrNull(zw.pageIndex) != null -> zw.pageIndex..zw.pageIndex
+            else -> IntRange.EMPTY
+        }
+        for (pi in pages) {
             val pr = state.pageRects.getOrNull(pi) ?: continue
             if (!pr.intersects(eraserBox)) continue // skip pages the eraser isn't over
             val page = state.document.pages[pi]
@@ -2032,6 +2116,7 @@ class InteractionController(
         eraseMarkups.clear()
         eraseUnfilled.clear()
         eraserCursor = null
+        boxedErase = false
         mode = PointerMode.IDLE
         requestRender()
     }
@@ -2835,23 +2920,36 @@ class InteractionController(
         if (!shapeConfig.placesCorners) dismissPressAt = content
     }
 
-    private fun beginShape(content: Pt) {
-        val pageIndex = state.pageIndexAtContent(content) ?: return
+    /**
+     * Start a shape drag at [content]. [boxed] means the press landed in the zoom window's box, so
+     * [content] is already mapped through it: the shape then lives on the page the box points at,
+     * and its far end is mapped through the box too, never off the paper the box covers.
+     */
+    private fun beginShape(content: Pt, boxed: Boolean = false) {
+        boxedShape = false
+        val pageIndex: Int = when {
+            boxed -> state.zoomWindow.pageIndex
+            else -> state.pageIndexAtContent(content) ?: return
+        }.takeIf { state.pageRects.getOrNull(it) != null } ?: return
         // A draft this press finished left its polygon selected; the new shape takes over from it.
         clearSelection()
         val startLocal = state.toPageSpace(pageIndex, content)
         pendingShape = shapeConfig.startShape(startLocal, inkColor, shapeConfig.strokeWidth)
         shapeAnchor = startLocal
         shapePageIndex = pageIndex
+        boxedShape = boxed
         mode = PointerMode.SHAPE
         requestRender()
     }
 
-    private fun extendShape(content: Pt) {
+    private fun extendShape(content: Pt, viewport: Pt) {
         val shape = pendingShape ?: return
         val pi = shapePageIndex ?: return
         if (state.pageRects.getOrNull(pi) == null) return
-        val (start, end) = ResizeMath.drawnFrame(shape, shapeAnchor, state.toPageSpace(pi, content), shapeConfig.perfect, shapeConfig.fromCentre)
+        // A shape started in the box follows the magnified target: mapping its far end through the
+        // viewport would drag it to whatever the box covers, a page height away from the hand.
+        val at = if (boxedShape && state.zoomWindow.pageIndex == pi) state.zoomWindow.boxToContent(viewport) else content
+        val (start, end) = ResizeMath.drawnFrame(shape, shapeAnchor, state.toPageSpace(pi, at), shapeConfig.perfect, shapeConfig.fromCentre)
         shape.start = start
         shape.end = end
         shapeConfig.followDrag(shape)
@@ -2861,8 +2959,10 @@ class InteractionController(
     private fun endShape() {
         val shape = pendingShape
         val pi = shapePageIndex
+        val boxed = boxedShape
         pendingShape = null
         shapePageIndex = null
+        boxedShape = false
         mode = PointerMode.IDLE
         if (shape != null && pi != null && shape.start.distanceTo(shape.end) > SHAPE_MIN_DRAG) {
             val page = state.document.pages[pi]
@@ -2874,6 +2974,9 @@ class InteractionController(
             // A new shape stays selected, so it can be resized, turned or reshaped straight away.
             setSelection(listOf(Selected(pi, shape)))
             refreshSelectionMenu()
+            // A shape written through the box steps it exactly as a stroke does, so the hand's next
+            // move starts where it expects.
+            advanceZoomWindow(boxed, pi, shape.end)
         } else if (shape != null && pi != null) {
             shapeTap(pi, shapeAnchor)
         }
@@ -3823,6 +3926,12 @@ class InteractionController(
         val tap = tapCandidate && e.eventTime - tapDownTime < LONG_PRESS_MS
         tapCandidate = false
         if (!tap) {
+            lastTapViewport = null
+            return
+        }
+        // A tap in the box is the box's: it must not double-tap a shape or a label on the page
+        // hidden behind it, whose ink is nowhere near what the hand touched.
+        if (boxHolds(at)) {
             lastTapViewport = null
             return
         }
@@ -4807,6 +4916,9 @@ class InteractionController(
         dismissPressAt = null
         lastPan = Pt.ZERO
         panVel = Pt.ZERO
+        boxedStroke = null
+        boxedErase = false
+        boxedShape = false
     }
 
     private fun stepOverscrollSettle(frameTimeNanos: Long) {
@@ -4830,6 +4942,7 @@ class InteractionController(
     private fun beginPinch(e: MotionEvent) {
         liveStroke = null
         strokePageIndex = null
+        boxedStroke = null
         dropTapeDraft()
         cancelDwell() // a second finger turns the gesture into a zoom; don't snap a shape mid-pinch
         dwellEligible = false
@@ -4971,6 +5084,9 @@ class InteractionController(
         pushStrokeEdit(null) // a cancelled crossing still left segments on the pages behind it
         liveStroke = null
         strokePageIndex = null
+        boxedStroke = null
+        boxedErase = false
+        boxedShape = false
         snapEngaged = false
         snapRunStartEdge = null
         snapCurrentEdge = null
@@ -5152,7 +5268,11 @@ class InteractionController(
 
         // Eraser cursor (viewport space, after the transform is restored).
         eraserCursor?.let {
-            val radius = eraserRadius() * state.zoom
+            // The circle is the surface's reach seen on screen: the box magnifies, so a rub there
+            // takes a smaller piece of the page than the same circle on the page itself.
+            val boxed = boxedErase || state.zoomWindow.boxedPoint(it) != null
+            val surface = if (boxed) state.zoomWindow.magnification else state.zoom
+            val radius = eraserRadius(surface) * surface
             r.strokeEllipse(it, radius, radius, Pen(state.palette.textDim, 1.3, cosmetic = true))
         }
 

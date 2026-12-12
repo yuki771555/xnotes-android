@@ -867,10 +867,20 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     var noteOpen by mutableStateOf(false)
         private set
 
+    private var canvasOpenState by mutableStateOf(false)
+
     /** True when the open document is an infinite canvas rather than a paged note, so the editor
      *  layer hosts the GL canvas and its own chrome. Meaningful only while [noteOpen]. */
-    var canvasOpen by mutableStateOf(false)
-        private set
+    var canvasOpen: Boolean
+        get() = canvasOpenState
+        private set(value) {
+            canvasOpenState = value
+            // The zoom window magnifies a page, so it is the paged note's alone. A pane showing a
+            // canvas refuses it, and a box that is up is put away with it rather than left armed
+            // over a surface that cannot draw one.
+            state.zoomWindowAllowed = !value
+            if (value) zoomWindowOn = false
+        }
 
     private var infiniteOrNull: InfiniteEditor? = null
 
@@ -8236,6 +8246,13 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     /** Turn the magnified writing box on or off; a no-op when it already is what [on] asks for. */
     fun setZoomWindow(on: Boolean) {
+        // The box magnifies a page, so a pane showing an infinite canvas has none to magnify and
+        // the switch refuses there: nothing is armed that could never be shown (the controller
+        // refuses too, so the two cannot disagree).
+        if (on && canvasOpen) {
+            zoomWindowOn = controller.zoomWindowVisible()
+            return
+        }
         // The box itself is the controller's, but the switch reads this state: it is read back from
         // the box on every call, so the two cannot drift apart into a switch that is stuck on with
         // the box off (or the other way round) after a note was swapped under the editor.

@@ -6,6 +6,7 @@ import com.xnotes.core.tools.InkPalette
 import com.xnotes.core.tools.ToolConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -104,20 +105,20 @@ class ZoomWindowTest {
     @Test fun advanceWaitsUntilThePenReachesTheRightMargin() {
         val zw = onPage()
         // The margin is the last 12% of the box: nothing moves while the pen is inside it.
-        assertEquals(ZoomAdvance.NONE, zw.advanceIfNeeded(100.0))
-        assertEquals(ZoomAdvance.NONE, zw.advanceIfNeeded(175.0))
+        assertEquals(ZoomAdvance.NONE, zw.advanceIfNeeded(100.0, 50.0))
+        assertEquals(ZoomAdvance.NONE, zw.advanceIfNeeded(175.0, 50.0))
         assertEquals(0.0, zw.targetLeft, 1e-9)
         // Reaching it steps the box right by half its width, and leaves the line alone.
-        assertEquals(ZoomAdvance.RIGHT, zw.advanceIfNeeded(190.0))
+        assertEquals(ZoomAdvance.RIGHT, zw.advanceIfNeeded(190.0, 50.0))
         assertEquals(100.0, zw.targetLeft, 1e-9)
         assertEquals(0.0, zw.targetTop, 1e-9)
     }
 
     @Test fun oneAdvanceClearsItsOwnMargin() {
         val zw = onPage()
-        zw.advanceIfNeeded(190.0)
+        zw.advanceIfNeeded(190.0, 50.0)
         // The step is wider than the margin, so the same pen position cannot trigger it twice.
-        assertEquals(ZoomAdvance.NONE, zw.advanceIfNeeded(190.0))
+        assertEquals(ZoomAdvance.NONE, zw.advanceIfNeeded(190.0, 50.0))
         assertEquals(100.0, zw.targetLeft, 1e-9)
     }
 
@@ -126,7 +127,7 @@ class ZoomWindowTest {
         zw.targetLeft = 800.0 // flush with the page's right edge: no room left to step into
         zw.targetTop = 200.0
         zw.lineStartX = 40.0
-        assertEquals(ZoomAdvance.NEWLINE, zw.advanceIfNeeded(990.0))
+        assertEquals(ZoomAdvance.NEWLINE, zw.advanceIfNeeded(990.0, 250.0))
         assertEquals(40.0, zw.targetLeft, 1e-9) // back to where the lines start
         assertEquals(300.0, zw.targetTop, 1e-9) // one line height down
     }
@@ -135,7 +136,7 @@ class ZoomWindowTest {
         val zw = onPage()
         zw.targetLeft = 800.0
         zw.targetTop = 900.0 // flush with the page's bottom
-        assertEquals(ZoomAdvance.NONE, zw.advanceIfNeeded(990.0))
+        assertEquals(ZoomAdvance.NONE, zw.advanceIfNeeded(990.0, 950.0))
         assertEquals(800.0, zw.targetLeft, 1e-9)
         assertEquals(900.0, zw.targetTop, 1e-9)
     }
@@ -144,20 +145,20 @@ class ZoomWindowTest {
         val zw = onPage()
         zw.targetLeft = 750.0 // room for only part of the 100 step before the page's right edge
         // 940 is inside the target (750..950) and past its advance margin, so it does move the box.
-        assertEquals(ZoomAdvance.RIGHT, zw.advanceIfNeeded(940.0))
+        assertEquals(ZoomAdvance.RIGHT, zw.advanceIfNeeded(940.0, 50.0))
         assertEquals(800.0, zw.targetLeft, 1e-9) // stopped at the page's right edge, not 750 + the 100 step
     }
 
     @Test fun onlyAStrokeWrittenInTheBoxStepsIt() {
         val zw = onPage()
         // Ink drawn straight on the page, however near the target's right edge: the box stays put.
-        assertEquals(ZoomAdvance.NONE, zw.advanceFor(boxed = false, strokePage = 0, x = 990.0))
+        assertEquals(ZoomAdvance.NONE, zw.advanceFor(boxed = false, strokePage = 0, x = 990.0, y = 50.0))
         assertEquals(0.0, zw.targetLeft, 1e-9)
         // A boxed stroke on some other page is somewhere else entirely: no step either.
-        assertEquals(ZoomAdvance.NONE, zw.advanceFor(boxed = true, strokePage = 3, x = 990.0))
+        assertEquals(ZoomAdvance.NONE, zw.advanceFor(boxed = true, strokePage = 3, x = 990.0, y = 50.0))
         assertEquals(0.0, zw.targetLeft, 1e-9)
         // Written through the box on the page it points at, it steps as any boxed stroke does.
-        assertEquals(ZoomAdvance.RIGHT, zw.advanceFor(boxed = true, strokePage = 0, x = 190.0))
+        assertEquals(ZoomAdvance.RIGHT, zw.advanceFor(boxed = true, strokePage = 0, x = 190.0, y = 50.0))
         assertEquals(100.0, zw.targetLeft, 1e-9)
     }
 
@@ -223,7 +224,7 @@ class ZoomWindowTest {
 
     @Test fun aHiddenBoxNeverMoves() {
         val zw = onPage().apply { visible = false }
-        assertEquals(ZoomAdvance.NONE, zw.advanceIfNeeded(999.0))
+        assertEquals(ZoomAdvance.NONE, zw.advanceIfNeeded(999.0, 50.0))
         assertEquals(0.0, zw.targetLeft, 1e-9)
         assertEquals(0.0, zw.targetTop, 1e-9)
     }
@@ -254,5 +255,56 @@ class ZoomWindowTest {
         // exactly that, and never by the view's zoom and the box's magnification both.
         assertEquals(2.0, PenSurface.configFor(cfg, InkPalette.DEFAULT, surfaceScale = 2.0).baseWidth, 1e-9)
         assertEquals(1.0, PenSurface.configFor(cfg, InkPalette.DEFAULT, surfaceScale = 4.0).baseWidth, 1e-9)
+    }
+
+    @Test fun onlyAPointInsideTheTargetStepsIt() {
+        val zw = onPage()
+        // Past the margin, but beyond the target's right edge: the stroke ran out of the box, so it
+        // is not this writing and the box stays put.
+        assertEquals(ZoomAdvance.NONE, zw.advanceIfNeeded(260.0, 50.0))
+        assertEquals(0.0, zw.targetLeft, 1e-9)
+        // The target's own right edge is still its writing, so it does step.
+        assertEquals(ZoomAdvance.RIGHT, zw.advanceIfNeeded(200.0, 50.0))
+        assertEquals(100.0, zw.targetLeft, 1e-9)
+    }
+
+    @Test fun inkOnAnotherLineNeverStepsTheBox() {
+        val zw = onPage()
+        // Right where this line would advance, but one line above the target and one below it: that
+        // is other writing on the page, not the box's, so the box stays where it is.
+        assertEquals(ZoomAdvance.NONE, zw.advanceIfNeeded(190.0, -40.0))
+        assertEquals(ZoomAdvance.NONE, zw.advanceIfNeeded(190.0, 140.0))
+        assertEquals(0.0, zw.targetLeft, 1e-9)
+        assertEquals(0.0, zw.targetTop, 1e-9)
+        // The same x on the target's own line does step it.
+        assertEquals(ZoomAdvance.RIGHT, zw.advanceIfNeeded(190.0, 50.0))
+    }
+
+    @Test fun aStrokeThatRanOutOfTheBoxNeverStepsIt() {
+        val zw = onPage()
+        // A boxed stroke whose end is off to the right of the box, or above it, is not writing the
+        // box shows: it never steps it, whatever page it is on.
+        assertEquals(ZoomAdvance.NONE, zw.advanceFor(boxed = true, strokePage = 0, x = 240.0, y = 50.0))
+        assertEquals(ZoomAdvance.NONE, zw.advanceFor(boxed = true, strokePage = 0, x = 190.0, y = -5.0))
+        assertEquals(0.0, zw.targetLeft, 1e-9)
+        // Inside the target it steps, so the guard is the bounds and not a blanket refusal.
+        assertEquals(ZoomAdvance.RIGHT, zw.advanceFor(boxed = true, strokePage = 0, x = 190.0, y = 50.0))
+    }
+
+    @Test fun onlyTheBoxMapsAPressThroughIt() {
+        val zw = onPage()
+        // Inside the box the press is the box's: it maps onto the target, magnified...
+        assertEquals(Pt(0.0, 0.0), zw.boxedPoint(Pt(300.0, 600.0)))
+        assertEquals(zw.boxToContent(Pt(500.0, 700.0)), zw.boxedPoint(Pt(500.0, 700.0)))
+        // ...and outside it the press belongs to the paper it landed on, so no tool may take it for
+        // the box's and act on the page the box hides.
+        assertNull(zw.boxedPoint(Pt(500.0, 500.0)))
+        assertNull(zw.boxedPoint(Pt(100.0, 700.0)))
+        // A box put away, or one not yet placed on a page, owns no press at all.
+        zw.visible = false
+        assertNull(zw.boxedPoint(Pt(500.0, 700.0)))
+        zw.visible = true
+        zw.pageIndex = -1
+        assertNull(zw.boxedPoint(Pt(500.0, 700.0)))
     }
 }

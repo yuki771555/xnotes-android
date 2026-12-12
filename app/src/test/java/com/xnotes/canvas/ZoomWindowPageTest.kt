@@ -4,7 +4,9 @@ import com.xnotes.core.FakeSurfaceFactory
 import com.xnotes.core.model.Document
 import com.xnotes.ui.theme.Palette
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -79,5 +81,48 @@ class ZoomWindowPageTest {
         assertNotEquals(was, st.zoomWindow.page)
         assertEquals(st.pageRects[1], st.zoomWindow.page)
         assertTrue(st.zoomWindow.page.contains(st.zoomWindow.target.topLeft))
+    }
+
+    @Test fun aPressInTheBoxMapsOnToItsPageAndNowhereElse() {
+        val st = state()
+        st.goToPage(1)
+        st.zoomWindow.visible = true
+        st.layoutZoomWindow()
+        val zw = st.zoomWindow
+        val at = zw.boxRect().center
+        // The press belongs to the box: it maps onto the target, which is on the page the box
+        // points at, magnified...
+        val mapped = zw.boxedPoint(at)
+        assertNotNull(mapped)
+        val target = mapped!!
+        assertEquals(zw.pageIndex, st.pageIndexAtContent(target))
+        assertTrue(zw.target.contains(target))
+        // ...while the same press read as page coordinates lands outside the target: that is the
+        // ink a tool mapping through the viewport would have addressed, on the page the box covers.
+        val raw = st.viewportToContent(at)
+        assertNotEquals(raw, target)
+        assertFalse(zw.target.contains(raw))
+    }
+
+    @Test fun aBoxTheCanvasMayNotShowIsPutAwayAndStaysOff() {
+        val st = state()
+        st.zoomWindow.visible = true
+        st.layoutZoomWindow()
+        assertEquals(0, st.zoomWindow.pageIndex)
+        // The pane switches to an infinite canvas: the box is put away with the page it pointed at,
+        // and nothing can lay one out again while the canvas holds the pane.
+        st.zoomWindowAllowed = false
+        assertFalse(st.zoomWindow.visible)
+        assertEquals(-1, st.zoomWindow.pageIndex)
+        st.zoomWindow.visible = true
+        st.layoutZoomWindow()
+        assertEquals(-1, st.zoomWindow.pageIndex) // not placed, so no target is drawn
+        assertFalse(st.zoomWindow.initialized)
+        // Back on the paged note the box works again, placed fresh on the page in view.
+        st.zoomWindowAllowed = true
+        st.zoomWindow.visible = true
+        st.layoutZoomWindow()
+        assertEquals(0, st.zoomWindow.pageIndex)
+        assertEquals(st.pageRects[0], st.zoomWindow.page)
     }
 }

@@ -120,6 +120,18 @@ class ZoomWindow {
     }
 
     /**
+     * Where viewport point [p] writes *through* the box: the content point of the page the box
+     * points at, magnified under [p] — or null when [p] is outside the box (or the box is not on a
+     * page), so the point belongs to the paper the box covers.
+     *
+     * Every tool that takes the pen must route through this rather than
+     * [CanvasState.viewportToContent] while the box is up: the ink the box shows is the only ink
+     * such a tool may touch, and the page hidden behind the box is never reachable through it.
+     */
+    fun boxedPoint(p: Pt): Pt? =
+        if (visible && pageIndex >= 0 && boxContains(p)) boxToContent(p) else null
+
+    /**
      * Place a sensible target the first time the box is shown on [pageBounds] ([index] naming that
      * page): at the corner of it that is showing, so the box magnifies what the eye is already on.
      */
@@ -152,19 +164,24 @@ class ZoomWindow {
      * page the box is pointing at ([strokePage]) moves it. Ink drawn straight on the page never does,
      * however near the target's right edge it lands.
      */
-    fun advanceFor(boxed: Boolean, strokePage: Int, x: Double): ZoomAdvance =
-        if (boxed && strokePage == pageIndex) advanceIfNeeded(x) else ZoomAdvance.NONE
+    fun advanceFor(boxed: Boolean, strokePage: Int, x: Double, y: Double): ZoomAdvance =
+        if (boxed && strokePage == pageIndex) advanceIfNeeded(x, y) else ZoomAdvance.NONE
 
     /**
-     * Follow the writing: [x] is the content x of the latest committed stroke's end. Past the
-     * advance margin near the target's right edge the box shifts right; at the page's right edge it
-     * wraps to the next line. Nothing moves while the pen stays inside, so a stroke written in the
-     * middle of the box never shifts what is under the hand.
+     * Follow the writing: the point ([x], [y]) is the content point of the latest committed stroke's
+     * end. Past the advance margin near the target's right edge the box shifts right; at the page's
+     * right edge it wraps to the next line. Nothing moves while the pen stays inside, so a stroke
+     * written in the middle of the box never shifts what is under the hand.
+     *
+     * Only a point actually inside the target counts: a line that ran on past the target's right
+     * edge, or ink on another line or another page, is not this writing, so it never steps the box.
      */
-    fun advanceIfNeeded(x: Double): ZoomAdvance {
+    fun advanceIfNeeded(x: Double, y: Double): ZoomAdvance {
         if (!visible || targetW <= 0.0 || targetH <= 0.0) return ZoomAdvance.NONE
+        if (y < targetTop || y > targetTop + targetH) return ZoomAdvance.NONE
         val margin = targetW * advanceMarginFraction
         if (x < targetLeft + targetW - margin) return ZoomAdvance.NONE
+        if (x > targetLeft + targetW + EDGE_EPS) return ZoomAdvance.NONE
         val step = max(targetW * advanceStepFraction, 1.0)
         if (!bounded()) {
             targetLeft += step

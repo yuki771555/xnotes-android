@@ -694,6 +694,9 @@ class CanvasView @JvmOverloads constructor(
      * ink still under the pen, which only the overlay has ([drawZoomWindowInk]).
      */
     private fun drawZoomWindow(r: AndroidRenderer, canvas: Canvas, st: CanvasState) {
+        // The box is the paged canvas's alone: an infinite canvas has no page to magnify, and the
+        // host has already put the box away when one takes the pane ([CanvasState.zoomWindowAllowed]).
+        if (!st.zoomWindowAllowed) return
         st.layoutZoomWindow()
         val zw = st.zoomWindow
         if (!zw.visible) return
