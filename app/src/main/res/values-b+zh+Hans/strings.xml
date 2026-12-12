@@ -425,6 +425,7 @@
     <string name="share">分享</string>
     <string name="save_copy_ellipsis">保存副本…</string>
     <string name="export_pdf">导出为 PDF</string>
+    <string name="print_note">打印…</string>
     <string name="export_pdf_action">导出 PDF</string>
     <string name="sort_descending">降序</string>
     <string name="sort_ascending">升序</string>
@@ -517,6 +518,7 @@
         <item quantity="other">已导出 %d 个 PDF。</item>
     </plurals>
     <string name="err_export_pdf">无法导出为 PDF。</string>
+    <string name="err_print">无法打开打印对话框。</string>
     <string name="err_save_copy">无法保存副本。</string>
     <string name="err_save_image">无法保存图片。</string>
     <string name="err_save_images">无法保存图片。</string>

@@ -398,6 +398,12 @@ object XnotesIcons {
         "M10.5 15v6h1a2 2 0 0 0 2-2v-2a2 2 0 0 0-2-2Z",
         "M19.5 15h-3v6", "M16.5 18h2",
     )
+    /** A printer: sending a note to Android's print framework. */
+    val printer = icon(
+        "M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2",
+        "M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6",
+        roundRect(6.0, 14.0, 12.0, 8.0, 1.0),
+    )
 
     // About / feedback links.
     val info = icon(circle(12.0, 12.0, 10.0), "M12 16v-4", "M12 8h.01")

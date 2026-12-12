@@ -906,6 +906,25 @@ private fun EditorScreen(
         }
     }
 
+    // Hand a finished PDF to Android's print framework, which asks for its bytes from a print
+    // service of the user's choosing. Reading the page count and paper off the file is PdfBox
+    // work, so it happens off the main thread; the print dialog opens once it is read.
+    fun printPdf(file: java.io.File) {
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val sheet = com.xnotes.platform.PdfPrinting.sheet(file)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                val manager = context.getSystemService(android.content.Context.PRINT_SERVICE) as? android.print.PrintManager
+                val opened = sheet != null && manager != null && runCatching {
+                    manager.print(file.nameWithoutExtension, com.xnotes.platform.PdfPrintDocumentAdapter(file, sheet), android.print.PrintAttributes.Builder().build())
+                }.isSuccess
+                if (!opened) {
+                    file.delete()
+                    editor.message = context.getString(R.string.err_print)
+                }
+            }
+        }
+    }
+
     fun launchShare(file: java.io.File, stem: String, mime: String) {
         val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val send = Intent(Intent.ACTION_SEND).apply {
@@ -1167,6 +1186,12 @@ private fun EditorScreen(
                     runPdfExport(stemOf(uri), shareDir = false, counting = countingOf(uri),
                         render = { o, prog, cancel -> editor.exportFileToPdf(uri, o, prog, cancel) },
                         onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${stemOf(uri)}.pdf") })
+                },
+                // Printing reuses that same export: the finished PDF is handed to the print framework.
+                onPrintFile = { uri ->
+                    runPdfExport(stemOf(uri), shareDir = false, counting = countingOf(uri),
+                        render = { o, prog, cancel -> editor.exportFileToPdf(uri, o, prog, cancel) },
+                        onReady = { temp -> printPdf(temp) })
                 },
                 onOpenSplit = { first, second -> guardedAll { openSplit(first, second) } },
                 onShareFiles = { uris -> shareFiles(uris) },
