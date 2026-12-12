@@ -168,6 +168,10 @@ dependencies {
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.extended)
+    // The handwriting recognition contract (Issue #17): pure Kotlin, no Android, no engine. The
+    // module a real engine lives in (:handwriting-mlkit, later) depends on the same artifact — never
+    // on :app — which is the whole point of it being its own module.
+    implementation(project(":handwriting-api"))
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.pdfbox.android)
     implementation(libs.androidsvg)

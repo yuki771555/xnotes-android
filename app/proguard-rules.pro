@@ -33,3 +33,12 @@
 # says so here too, since a queue holding a name no class answers to fails where nobody is
 # watching, which is the one place automatic sync must not fail quietly.
 -keep class com.xnotes.sync.SyncWorker { <init>(android.content.Context, androidx.work.WorkerParameters); }
+
+# --- Handwriting engine factory (Issue #17) -----------------------------------------------------
+# Placeholder: :handwriting-mlkit and the class below do not exist yet, and a -keep naming an absent
+# class costs nothing — R8 has nothing to match until the module lands. When it does,
+# HandwritingRecognition finds the factory by name — the Class.forName literal lives in the engine
+# module, docs/handwriting-recognition.md rule 3 — and instantiates it with a no-arg constructor, so
+# R8 must keep both the name and that constructor. A renamed factory is not a crash: it is a build
+# whose engine is silently absent, which is the one failure mode this feature cannot report.
+-keep class com.xnotes.handwriting.mlkit.MlKitHandwritingFactory { <init>(); }

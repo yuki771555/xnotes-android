@@ -21,3 +21,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "xnotes"
 include(":app")
+// The pure-Kotlin handwriting contract (Issue #17). :app depends on it, and so will
+// :handwriting-mlkit; nothing here depends on :app.
+include(":handwriting-api")

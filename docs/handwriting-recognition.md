@@ -63,41 +63,90 @@ owner's decision on the points at the end of this document.
 
 ```
 :app (core, ui, search, file format)
-  │  depends on the contract only
+  │  implementation(project(":handwriting-api"))
+  │  InkConversion (Stroke → InkStroke) stays here: it knows the app's model
   ▼
-com.xnotes.core.handwriting          ← this change: pure Kotlin, no Android,
-  HandwritingRecognizer (interface)    no engine imports, unit-tested
-  NoHandwritingRecognizer (stub)
-  HandwritingRecognition (factory door)
-  InkConversion (Stroke → InkStroke)
+:handwriting-api                     ← this change: pure Kotlin JVM, no Android,
+  com.xnotes.core.handwriting          no engine imports, plain JUnit tests
+    HandwritingRecognizer (interface)
+    NoHandwritingRecognizer (stub)
+    HandwritingRecognition (factory door)
+    InkPoint / InkStroke / RecognitionRequest / … (DTOs)
   ▲
-  │  implements the contract, registered by reflection at startup
-:handwriting-mlkit                   ← later, only if approved
+  │  implementation(project(":handwriting-api")), registered by reflection
+:handwriting-mlkit                   ← later, only if approved; never depends on :app
   MlKitHandwritingRecognizer           ML Kit imports live ONLY here
   build.gradle.kts: implementation("com.google.mlkit:digital-ink-recognition:…")
 ```
 
+The arrows all point *into* `:handwriting-api`: it depends on neither `:app` nor
+`:handwriting-mlkit`, so the contract can be built and tested with no Android SDK
+and no engine on the classpath. That is what keeps the F-Droid flavour free of
+ML Kit, and what lets `:handwriting-mlkit` arrive as a module `:app` opts into
+rather than one it contains.
+
+### The contract, as of this change
+
+Four behaviours the interface fixes, each because a naive engine wrapper gets it
+wrong:
+
+- **Two questions, not one.** `enginePresent` is synchronous, cheap and
+  local-only ("does this build carry an engine at all"): safe to read on any
+  thread, and what decides whether the feature's entry points exist.
+  `availability(languageTag, callback)` is asynchronous and answers the real
+  "can it run now" question — ML Kit's `RemoteModelManager` returns a `Task`,
+  and blocking on one on the main thread throws, so a synchronous
+  `availability()` cannot be implemented. Its callback is invoked exactly once,
+  on an unspecified thread; the stub answers immediately.
+- **Downloads report how they went.** `downloadModel(languageTag,
+  allowMobileData = false, callback: (ModelDownloadResult) -> Unit)` is
+  Wi-Fi-only unless the user explicitly allowed mobile data, and ends in
+  `Downloaded` or `Failed(reason)` — a reason for logs and diagnostics, not a
+  string to show as-is. The stub always fails, with "no handwriting engine in
+  this build".
+- **`close()` ends delivery.** After `close()` returns, no pending
+  `recognize` / `downloadModel` / `availability` callback is delivered:
+  in-flight work is cancelled best-effort, so a callback already executing on
+  another thread may still race its way out. The recognizer must not be used
+  afterwards. It is an `AutoCloseable`, so `.use { }` is the normal way to own
+  one, and `HandwritingRecognition.isEnginePresent()` closes the recognizer it
+  creates on every path, including a probe that throws.
+- **Empty ink is a success.** Ink with no points at all is never sent to an
+  engine: `recognize` answers `Success(emptyList())` itself, in every
+  implementation, and `InkConversion.strokesToInk` drops zero-sample strokes
+  rather than passing them on.
+
 Rules that keep the body clean:
 
 1. **One interface.** Everything outside the engine module speaks only to
-   `HandwritingRecognizer` and the DTOs in `core/handwriting`. ML Kit types
-   (`Ink`, `DigitalInkRecognizer`, `RemoteModelManager`) never appear in
-   `:app`.
+   `HandwritingRecognizer` and the DTOs in `:handwriting-api`
+   (`com.xnotes.core.handwriting`). ML Kit types (`Ink`,
+   `DigitalInkRecognizer`, `RemoteModelManager`) never appear in `:app` or in
+   `:handwriting-api`.
 2. **One dependency.** The ML Kit AAR is declared only in
    `:handwriting-mlkit`'s build file. `:app` reaches that module only from
    the `full` flavour (`fullImplementation project(":handwriting-mlkit")`),
    after product flavours `foss` / `full` are introduced. The `foss`
    flavour — the F-Droid build — contains no ML Kit classes at all.
+   `:handwriting-mlkit` depends on `:handwriting-api` and nothing else of the
+   app's: it has to compile with no `:app` on its classpath, which is what
+   keeps the arrow pointing one way.
 3. **Registration by reflection.** Startup tries
    `Class.forName("com.xnotes.handwriting.mlkit.MlKitHandwritingFactory")`
    and falls back to the stub. This is the module-scale version of the rule
    Drive sync already follows (Play services knowledge confined to
-   `sync/DriveAuth.kt`): absence is a normal state, not an error.
-4. **Absent means invisible.** When availability is `ENGINE_ABSENT`,
-   callers do not render the feature's entry points at all. When it is
-   `MODEL_NOT_DOWNLOADED`, the only entry point is the explicit download
-   action (user-initiated, ~20 MB, Wi-Fi-only option). Nothing downloads,
-   and nothing phones home, before that action.
+   `sync/DriveAuth.kt`): absence is a normal state, not an error. Because the
+   name and the no-arg constructor are the lookup, R8 has to keep both — see
+   the placeholder keep rule in `app/proguard-rules.pro` (the class does not
+   exist yet; the rule is inert until it does). A renamed factory does not
+   crash: it makes the engine silently absent, which is the one failure this
+   feature cannot report.
+4. **Absent means invisible.** When `enginePresent` is false, or the
+   asynchronous availability comes back `ENGINE_ABSENT`, callers do not render
+   the feature's entry points at all. When it is `MODEL_NOT_DOWNLOADED`, the
+   only entry point is the explicit download action (user-initiated, ~20 MB,
+   Wi-Fi-only unless the user allows mobile data). Nothing downloads, and
+   nothing phones home, before that action.
 5. **Recognition results are derived data.** Recognised text is an index
    beside the note (like `PageTextCache` for PDF text), never written into
    the `.xnote` file, so notes stay readable by builds without the engine
@@ -111,8 +160,9 @@ Rules that keep the body clean:
    F-Droid) is acceptable.
 3. Scope of a first engine connection: "convert selected strokes to text"
    only, or also "recognise every page into the search index".
-4. The model-download UX: an explicit opt-in flow (recommended), and
-   whether downloads may use mobile data.
+4. The model-download UX: an explicit opt-in flow (recommended). The API
+   already takes an explicit `allowMobileData` and defaults it to Wi-Fi-only;
+   what is open is whether the download action offers mobile data at all.
 5. Whether the Issue #5 AI route ("convert this selection" via the cloud)
    should land first as a stopgap.
 
