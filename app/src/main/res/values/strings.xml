@@ -148,6 +148,7 @@
     <string name="caption_free_movement">Free page movement</string>
     <string name="caption_autoscroll">Autoscroll</string>
     <string name="caption_autoscroll_speed">Speed</string>
+    <string name="caption_zoom_window">Zoom window</string>
     <string name="caption_pdf_filters">PDF colour filters</string>
     <string name="filter_contrast">Contrast</string>
     <string name="filter_invert">Invert</string>

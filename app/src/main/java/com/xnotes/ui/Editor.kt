@@ -734,6 +734,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     var wandEnabled by mutableStateOf(false)
         private set
 
+    /** The magnified writing box is on (page notes only); the canvas holds its geometry. */
+    var zoomWindowOn by mutableStateOf(false)
+        private set
+
     /**
      * While true the open note is only read: the toolbar gives way to the reading islands, every
      * pointer pans, and only bookmarks change. It lasts until the note closes; every note opens editable.
@@ -1836,6 +1840,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         view.hover = { controller.onHover(it) }
         view.genericMotion = { controller.onGenericMotion(it) }
         view.drawOverlay = { renderer, _ -> controller.drawOverlay(renderer) }
+        view.drawZoomWindowInk = { renderer -> controller.drawZoomWindowInk(renderer) }
         controller.frontInk = com.xnotes.canvas.FrontInk(state, view, pad)
         pad.onSurfaceLost = { controller.frontInk?.surfaceLost() }
         view.debugOverlay.frontHud = { controller.frontInk?.hud }
@@ -8226,6 +8231,13 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     fun toggleWand() {
         controller.toggleWand()
         wandEnabled = controller.wandEnabled()
+    }
+
+    /** Turn the magnified writing box on or off; a no-op when it already is what [on] asks for. */
+    fun setZoomWindow(on: Boolean) {
+        if (on == controller.zoomWindowVisible()) return
+        controller.toggleZoomWindow()
+        zoomWindowOn = controller.zoomWindowVisible()
     }
 
     override fun setAllTapePeeled(peeled: Boolean) = controller.setAllTapePeeled(peeled)

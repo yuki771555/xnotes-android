@@ -890,6 +890,10 @@ private fun ViewPage(editor: Editor, s: ViewState, onBack: () -> Unit, onFilters
                 ) { editor.pickAutoScrollSpeed(it.roundToInt()) }
             }
         }
+        CardDivider()
+        // The zoom window is a writing aid rather than a View setting, so it never stirs the
+        // "Default for all notes" row. Its box is the note's own, and starts off in every note.
+        PanelSwitch(stringResource(R.string.caption_zoom_window), editor.zoomWindowOn) { editor.setZoomWindow(it) }
     }
     Spacer(Modifier.height(16.dp))
     PanelCaption(stringResource(R.string.rotate))
