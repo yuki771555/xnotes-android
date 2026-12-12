@@ -115,6 +115,7 @@ import com.xnotes.ui.theme.XnotesTheme
 import com.xnotes.ui.theme.toComposeColor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /** Minimum time the Classic icon's launch loader stays up, so its animation is seen even when the session restores at once. */
@@ -917,6 +918,45 @@ private fun EditorScreen(
         }
     }
 
+    // Hand a finished PDF to Android's print framework, which asks for its bytes from a print
+    // service of the user's choosing. Reading the page count and paper off the file is PdfBox
+    // work, so it happens off the main thread; the print dialog opens once it is read. The job
+    // takes the note's stem for a name, and the adapter owns the temp file from here on: it drops
+    // the file when the print session finishes. Until that handoff the file is this function's,
+    // and it goes on the IO thread — when the print never opened, or when the screen went first.
+    fun printPdf(file: java.io.File, stem: String) {
+        // A blank name fails the job outright: PrintManager.print refuses an empty job name.
+        val name = stem.ifBlank { context.getString(R.string.untitled) }
+        // Whether a session owns the file now. It is read by whichever thread ends the coroutine,
+        // so it is set at the handoff instead of being inferred from the coroutine's outcome.
+        val handedOff = java.util.concurrent.atomic.AtomicBoolean(false)
+        // ATOMIC so the body still runs when the scope is already going, which is what drops the
+        // file when the screen goes before the print does; a plain launch would be cancelled unfired.
+        scope.launch(kotlinx.coroutines.Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.ATOMIC) {
+            try {
+                ensureActive() // a cancelled scope stops here, and the finally below drops the file
+                val sheet = com.xnotes.platform.PdfPrinting.sheet(file)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    val manager = context.getSystemService(android.content.Context.PRINT_SERVICE) as? android.print.PrintManager
+                    // print() answers the job it opened, and null when no print service took it
+                    // without throwing — no session owns the file either way.
+                    val job = if (sheet == null || manager == null) null else runCatching {
+                        manager.print(
+                            name,
+                            com.xnotes.platform.PdfPrintDocumentAdapter(file, sheet, name),
+                            com.xnotes.platform.PdfPrintDocumentAdapter.defaultAttributes(sheet),
+                        )
+                    }.getOrNull()
+                    if (job == null) editor.message = context.getString(R.string.err_print) else handedOff.set(true)
+                }
+            } finally {
+                // A cancel between the handoff and here must not delete a session's PDF, so only a
+                // file no print job took goes.
+                if (!handedOff.get()) file.delete()
+            }
+        }
+    }
+
     fun launchShare(file: java.io.File, stem: String, mime: String) {
         val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val send = Intent(Intent.ACTION_SEND).apply {
@@ -1184,6 +1224,13 @@ private fun EditorScreen(
                     runPdfExport(stemOf(uri), shareDir = false, counting = countingOf(uri),
                         render = { o, prog, cancel -> editor.exportFileToPdf(uri, o, prog, cancel) },
                         onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${stemOf(uri)}.pdf") })
+                },
+                // Printing reuses that same export: the finished PDF is handed to the print framework.
+                onPrintFile = { uri ->
+                    val stem = stemOf(uri)
+                    runPdfExport(stem, shareDir = false, counting = countingOf(uri),
+                        render = { o, prog, cancel -> editor.exportFileToPdf(uri, o, prog, cancel) },
+                        onReady = { temp -> printPdf(temp, stem) })
                 },
                 onOpenSplit = { first, second -> guardedAll { openSplit(first, second) } },
                 onShareFiles = { uris -> shareFiles(uris) },

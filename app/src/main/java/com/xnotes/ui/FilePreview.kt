@@ -60,6 +60,7 @@ internal class PreviewActions(
     val openBeside: (() -> Unit)?,
     val share: () -> Unit,
     val exportPdf: () -> Unit,
+    val print: () -> Unit,
     val color: (Rgba?) -> Unit,
 )
 
@@ -104,6 +105,7 @@ internal fun FilePreview(b: ExplorerBody, e: BrowseEntry, where: String?, action
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         ExplorerIcon(XnotesIcons.share, stringResource(R.string.share), palette.accent.toComposeColor(), onClick = actions.share)
                         ExplorerIcon(XnotesIcons.pdfFile, stringResource(R.string.export_pdf), palette.accent.toComposeColor(), onClick = actions.exportPdf)
+                        ExplorerIcon(XnotesIcons.printer, stringResource(R.string.print_note), palette.accent.toComposeColor(), onClick = actions.print)
                         var colors by remember { mutableStateOf(false) }
                         Box {
                             ExplorerIcon(XnotesIcons.palette, stringResource(R.string.colour_code), palette.accent.toComposeColor()) { colors = true }
