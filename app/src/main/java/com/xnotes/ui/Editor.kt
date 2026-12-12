@@ -1850,6 +1850,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         view.hover = { controller.onHover(it) }
         view.genericMotion = { controller.onGenericMotion(it) }
         view.drawOverlay = { renderer, _ -> controller.drawOverlay(renderer) }
+        view.drawOverlayTop = { renderer, _ -> controller.drawEraserCursor(renderer) }
         view.drawZoomWindowInk = { renderer -> controller.drawZoomWindowInk(renderer) }
         controller.frontInk = com.xnotes.canvas.FrontInk(state, view, pad)
         pad.onSurfaceLost = { controller.frontInk?.surfaceLost() }

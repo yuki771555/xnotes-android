@@ -62,6 +62,12 @@ class CanvasView @JvmOverloads constructor(
     var drawOverlay: ((renderer: AndroidRenderer, canvas: Canvas) -> Unit)? = null
 
     /**
+     * Hook for the overlay chrome that must stay visible over the zoom window's box — the eraser
+     * cursor above all, which the opaque box would otherwise paint over.
+     */
+    var drawOverlayTop: ((renderer: AndroidRenderer, canvas: Canvas) -> Unit)? = null
+
+    /**
      * Hook for the ink the page caches do not hold — the stroke still under the pen — drawn inside
      * the zoom window's box. The renderer arrives already magnified into the box, so the overlay
      * paints exactly as it does on the page.
@@ -638,6 +644,9 @@ class CanvasView @JvmOverloads constructor(
         // The zoom window: the magnified writing box, pinned to the bottom of the screen (page notes).
         if (!st.readOnly) drawZoomWindow(r, canvas, st)
 
+        // Chrome drawn last so the box cannot swallow it: the eraser cursor must paint over the box.
+        drawOverlayTop?.invoke(r, canvas)
+
         // Elastic "pull past the end to add a page" affordance, on top of everything (viewport space).
         if (st.overscrollY > 1.0) {
             drawOverscrollIndicator(canvas, st)
@@ -700,6 +709,8 @@ class CanvasView @JvmOverloads constructor(
         st.layoutZoomWindow()
         val zw = st.zoomWindow
         if (!zw.visible) return
+        // A box not yet laid on a page has no target to magnify, so it has nothing to paint.
+        if (!zw.initialized || zw.pageIndex < 0) return
         val target = zw.target
         if (target.w <= 0.0 || target.h <= 0.0) return
         val box = zw.boxRect()

@@ -718,9 +718,12 @@ class InteractionController(
 
     fun zoomWindowVisible(): Boolean = state.zoomWindow.visible
 
-    /** Whether viewport [v] lies in the zoom window's box, laid out as the viewport stands now. */
+    /**
+     * Whether viewport [v] lies in the zoom window's box, laid out as the viewport stands now. A
+     * read-only pane never shows the box, so a hidden box holds nothing there.
+     */
     private fun boxHolds(v: Pt): Boolean {
-        if (!state.zoomWindow.visible) return false
+        if (readOnly || !state.zoomWindow.visible) return false
         state.layoutZoomWindow()
         return state.zoomWindow.boxContains(v)
     }
@@ -985,6 +988,9 @@ class InteractionController(
 
         if (boxPress) {
             when {
+                // A free pointer is navigating rather than annotating, so the box must not trap it:
+                // it pans the view exactly as it would off the box, whatever the armed tool.
+                free -> beginPan(vx, vy)
                 // The box is a writing surface: an ink pen draws into its target, magnified.
                 effectiveTool.isStroke -> beginDraw(content, resolvePressure(e, 0, toolType), effectiveTool, e.eventTime, Pt(vx, vy))
                 // The eraser rubs out what the box shows, mapped into the page it points at. It can
@@ -1297,11 +1303,11 @@ class InteractionController(
                     val finger = e.getToolType(idx) == MotionEvent.TOOL_TYPE_FINGER
                     val cornerHandled = !textCleared && pageTap && !putAway && finger && state.overscrollY <= 0.0 && tryBookmarkCorner(upViewport)
                     val linkHandled = !textCleared && !cornerHandled && pageTap && state.overscrollY <= 0.0 && tryLinkTap(content)
-                    if (tap && !putAway && !textCleared && !cornerHandled && !linkHandled && !hasSelection && e.eventTime - e.downTime < LONG_PRESS_MS) onBareTap?.invoke()
+                    if (pageTap && !putAway && !textCleared && !cornerHandled && !linkHandled && !hasSelection && e.eventTime - e.downTime < LONG_PRESS_MS) onBareTap?.invoke()
                     when {
                         textCleared || linkHandled || cornerHandled -> Unit
                         state.overscrollY > 0.0 -> releaseOverscroll()
-                        tap && hasSelection && selectionChromeBox()?.contains(content) != true -> clearSelection()
+                        pageTap && hasSelection && selectionChromeBox()?.contains(content) != true -> clearSelection()
                         !state.verticalScroll -> endPanPaginated()
                         else -> startPanFling()
                     }
@@ -4943,6 +4949,8 @@ class InteractionController(
         liveStroke = null
         strokePageIndex = null
         boxedStroke = null
+        boxedErase = false
+        boxedShape = false
         dropTapeDraft()
         cancelDwell() // a second finger turns the gesture into a zoom; don't snap a shape mid-pinch
         dwellEligible = false
@@ -5266,6 +5274,16 @@ class InteractionController(
         // Each room's close button while Insert space is armed, and the room's height beside the pen while it drags.
         if ((tool == Tool.INSERT_SPACE && !readOnly) || insertSpace.active) insertSpace.drawViewport(r)
 
+        // Ruler (viewport space; floats above all content and the live stroke).
+        if (ruler.visible && !readOnly) drawRuler(r)
+    }
+
+    /**
+     * The eraser's circle, in viewport space, drawn after the zoom window's box so it stays visible
+     * over it. The host calls this once the page and the box are painted: the cursor marks where the
+     * next rub lands, so the opaque box must not hide it.
+     */
+    fun drawEraserCursor(r: Renderer) {
         // Eraser cursor (viewport space, after the transform is restored).
         eraserCursor?.let {
             // The circle is the surface's reach seen on screen: the box magnifies, so a rub there
@@ -5275,9 +5293,6 @@ class InteractionController(
             val radius = eraserRadius(surface) * surface
             r.strokeEllipse(it, radius, radius, Pen(state.palette.textDim, 1.3, cosmetic = true))
         }
-
-        // Ruler (viewport space; floats above all content and the live stroke).
-        if (ruler.visible && !readOnly) drawRuler(r)
     }
 
     /**
