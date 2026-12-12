@@ -27,6 +27,15 @@ class PdfPrintDocumentAdapter(
 
     private val temp = PrintTempFile(file)
 
+    /**
+     * Whether a full copy has reached the spooler. Android's spooler hands every layout pass
+     * non-null attributes — a bare, empty set on the first one — so "changed" cannot be read off
+     * them: what counts is whether this document has been written yet. A copy cancelled mid-file
+     * leaves the flag false, so the layout that follows asks for the bytes again.
+     */
+    @Volatile
+    private var written = false
+
     override fun onLayout(
         oldAttributes: PrintAttributes?,
         newAttributes: PrintAttributes,
@@ -42,10 +51,10 @@ class PdfPrintDocumentAdapter(
             .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
             .setPageCount(sheet.pageCount)
             .build()
-        // The exported PDF is the same bytes on every pass, so only the first pass says the document
-        // changed and has to be written; a paper picked in the print dialog re-lays out those same
-        // pages, which the spooler scales onto the paper it was given.
-        callback.onLayoutFinished(info, oldAttributes == null)
+        // The exported PDF is the same bytes on every pass, so only a pass after one that was not
+        // written says the document changed and has to be written; a paper picked in the print
+        // dialog re-lays out those same pages, which the spooler scales onto the paper it was given.
+        callback.onLayoutFinished(info, !written)
     }
 
     override fun onWrite(
@@ -57,21 +66,33 @@ class PdfPrintDocumentAdapter(
         // The framework calls this on the main thread and a note's PDF runs to megabytes, so the
         // copy runs on a thread of its own and the result is reported from there. Every page is
         // written — the file is the whole document and the spooler takes the pages it asked for.
-        Thread({
-            if (!temp.beginWrite()) {
-                // The session ended before the copy started, and the file went with it.
-                callback.onWriteFailed(null)
-                return@Thread
-            }
-            try {
-                if (copyTo(destination, cancellationSignal)) callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
-                else callback.onWriteCancelled()
-            } catch (e: Exception) {
-                if (cancellationSignal.isCanceled) callback.onWriteCancelled() else callback.onWriteFailed(e.message)
-            } finally {
-                temp.endWrite()
-            }
-        }, "xnotes-print").start()
+        // The copy counts as begun before the thread exists, so a session that finishes in between
+        // waits for a copy that is about to start instead of unlinking the file under it.
+        if (!temp.beginWrite()) {
+            // The session ended before the copy started, and the file went with it.
+            callback.onWriteFailed(null)
+            return
+        }
+        try {
+            Thread({
+                try {
+                    if (copyTo(destination, cancellationSignal)) {
+                        written = true
+                        callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                    } else {
+                        callback.onWriteCancelled()
+                    }
+                } catch (e: Exception) {
+                    if (cancellationSignal.isCanceled) callback.onWriteCancelled() else callback.onWriteFailed(e.message)
+                } finally {
+                    temp.endWrite()
+                }
+            }, "xnotes-print").start()
+        } catch (e: Exception) {
+            // No thread will report this copy's end.
+            temp.endWrite()
+            callback.onWriteFailed(e.message)
+        }
     }
 
     /** The job is printed, cancelled or failed: the temp PDF has done its work. */

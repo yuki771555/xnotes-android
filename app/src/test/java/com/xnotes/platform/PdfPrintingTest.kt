@@ -51,6 +51,24 @@ class PdfPrintingTest {
     }
 
     @Test
+    fun aPageTurnedThreeQuartersIsMeasuredAsItIsShown() {
+        // /Rotate 270 is a quarter turn like 90, the other way round: a portrait page shown and so
+        // printed landscape.
+        val sheet = PdfPrinting.sheet(pdf(1, PDRectangle(595.28f, 841.89f), rotation = 270))!!
+
+        assertEquals(PrintPaper.A4, sheet.paper)
+        assertTrue(sheet.landscape)
+        assertEquals(841.89f, sheet.widthPt, 0.1f)
+        assertEquals(595.28f, sheet.heightPt, 0.1f)
+    }
+
+    @Test
+    fun aPdfWithNoPagesHasNoSheet() {
+        // Nothing to lay out or print: the dialog must not open on a page count it cannot show.
+        assertNull(PdfPrinting.sheet(pdf(0, PDRectangle(595.28f, 841.89f))))
+    }
+
+    @Test
     fun aPageNoStandardNamesHasNoPaper() {
         val sheet = PdfPrinting.sheet(pdf(1, PDRectangle(700f, 900f)))!!
 
