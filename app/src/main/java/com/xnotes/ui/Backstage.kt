@@ -187,6 +187,8 @@ fun Backstage(
     onShareFile: (String) -> Unit,
     onSaveCopyFile: (String) -> Unit,
     onExportFilePdf: (String) -> Unit,
+    /** Print a stored file through the system print framework (#34); defaults to nothing. */
+    onPrintFile: (String) -> Unit = {},
     /** Home is the app's root: back from here leaves the app rather than dropping into the editor. */
     onExitApp: () -> Unit,
     /** Preferences asked to import a Helix code theme. */
@@ -219,6 +221,7 @@ fun Backstage(
         shareFiles = onShareFiles,
         saveCopyFile = onSaveCopyFile,
         exportFilePdf = onExportFilePdf,
+        printFile = onPrintFile,
         openSplit = onOpenSplit,
         openBeside = onOpenBeside,
         exportPdfs = onExportPdfs,
@@ -832,6 +835,7 @@ private class ExplorerCalls(
     val shareFiles: (List<String>) -> Unit,
     val saveCopyFile: (String) -> Unit,
     val exportFilePdf: (String) -> Unit,
+    val printFile: (String) -> Unit,
     val openSplit: (String, String) -> Unit,
     /** Opens a file beside the note last open, or null when there is none to pair it with. */
     val openBeside: (String) -> (() -> Unit)?,
@@ -1305,6 +1309,7 @@ private fun ExplorerSection(
                 share = { callsNow.value.shareFile(it.documentUri) },
                 saveCopy = { callsNow.value.saveCopyFile(it.documentUri) },
                 exportPdf = { callsNow.value.exportFilePdf(it.documentUri) },
+                print = { callsNow.value.printFile(it.documentUri) },
                 convert = { e -> editor.convertDocument(e.documentUri) { refreshKey++ } },
                 preview = { previewing = it },
             ),
@@ -2214,6 +2219,7 @@ internal fun EntryMenu(
     onShare: (() -> Unit)? = null,
     onSaveCopy: (() -> Unit)? = null,
     onExportPdf: (() -> Unit)? = null,
+    onPrint: (() -> Unit)? = null,
     convertLabel: Int? = null,
     onConvert: (() -> Unit)? = null,
     onColor: ((Rgba?) -> Unit)? = null,
@@ -2254,6 +2260,7 @@ internal fun EntryMenu(
                 MenuItem(stringResource(R.string.share), XnotesIcons.share, onClick = { onDismiss(); onShare() })
                 MenuItem(stringResource(R.string.save_copy_ellipsis), XnotesIcons.save, onClick = { onDismiss(); onSaveCopy?.invoke() })
                 MenuItem(stringResource(R.string.export_pdf), XnotesIcons.pdfFile, onClick = { onDismiss(); onExportPdf?.invoke() })
+                if (onPrint != null) MenuItem(stringResource(R.string.print_note), XnotesIcons.printer, onClick = { onDismiss(); onPrint() })
                 if (convertLabel != null) MenuItem(stringResource(convertLabel), XnotesIcons.exportDoc, onClick = { onDismiss(); onConvert?.invoke() })
             }
         }

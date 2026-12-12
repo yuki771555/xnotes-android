@@ -1168,6 +1168,11 @@ private fun EditorScreen(
                         render = { o, prog, cancel -> editor.exportFileToPdf(uri, o, prog, cancel) },
                         onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${stemOf(uri)}.pdf") })
                 },
+                onPrintFile = { uri ->
+                    runPdfExport(stemOf(uri), shareDir = true, counting = countingOf(uri),
+                        render = { o, prog, cancel -> editor.exportFileToPdf(uri, o, prog, cancel) },
+                        onReady = { temp -> com.xnotes.platform.NotePrinter.print(context, temp, stemOf(uri)) })
+                },
                 onOpenSplit = { first, second -> guardedAll { openSplit(first, second) } },
                 onShareFiles = { uris -> shareFiles(uris) },
                 onOpenBeside = { uri ->

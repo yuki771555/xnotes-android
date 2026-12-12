@@ -642,6 +642,8 @@
     <string name="share">Share</string>
     <string name="save_copy_ellipsis">Save a copy…</string>
     <string name="export_pdf">Export to PDF</string>
+    <string name="print_note">Print…</string>
+    <string name="err_print">Could not print this note.</string>
     <string name="export_pdf_action">Export PDF</string>
     <string name="sort_descending">Descending</string>
     <string name="sort_ascending">Ascending</string>
