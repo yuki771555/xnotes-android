@@ -18,6 +18,7 @@ import com.xnotes.core.model.Page
 import com.xnotes.core.model.Stroke
 import com.xnotes.core.model.TapeItem
 import com.xnotes.core.pal.BlendMode
+import com.xnotes.core.pal.Pen
 import com.xnotes.platform.AndroidRenderer
 import com.xnotes.platform.MathRendering
 import kotlin.math.ceil
@@ -59,6 +60,19 @@ class CanvasView @JvmOverloads constructor(
 
     /** Hook for overlay drawing (selection/live-stroke/eraser), set by the interaction layer. */
     var drawOverlay: ((renderer: AndroidRenderer, canvas: Canvas) -> Unit)? = null
+
+    /**
+     * Hook for the overlay chrome that must stay visible over the zoom window's box — the eraser
+     * cursor above all, which the opaque box would otherwise paint over.
+     */
+    var drawOverlayTop: ((renderer: AndroidRenderer, canvas: Canvas) -> Unit)? = null
+
+    /**
+     * Hook for the ink the page caches do not hold — the stroke still under the pen — drawn inside
+     * the zoom window's box. The renderer arrives already magnified into the box, so the overlay
+     * paints exactly as it does on the page.
+     */
+    var drawZoomWindowInk: ((renderer: AndroidRenderer) -> Unit)? = null
 
     /** Pointer handler installed by the interaction layer. */
     var input: ((MotionEvent) -> Boolean)? = null
@@ -627,6 +641,12 @@ class CanvasView @JvmOverloads constructor(
 
         drawOverlay?.invoke(r, canvas)
 
+        // The zoom window: the magnified writing box, pinned to the bottom of the screen (page notes).
+        if (!st.readOnly) drawZoomWindow(r, canvas, st)
+
+        // Chrome drawn last so the box cannot swallow it: the eraser cursor must paint over the box.
+        drawOverlayTop?.invoke(r, canvas)
+
         // Elastic "pull past the end to add a page" affordance, on top of everything (viewport space).
         if (st.overscrollY > 1.0) {
             drawOverscrollIndicator(canvas, st)
@@ -674,6 +694,58 @@ class CanvasView @JvmOverloads constructor(
             st.applyPageTransform(r, page)
             st.drawInk(r, page, seen)
         }
+    }
+
+    /**
+     * The zoom window: the target rect of the page drawn magnified inside the box pinned to the
+     * bottom of the screen, and outlined where it lies on the page so the pen's real ink is never a
+     * surprise. The box goes through [drawPage], so it shows exactly what the page holds — plus the
+     * ink still under the pen, which only the overlay has ([drawZoomWindowInk]).
+     */
+    private fun drawZoomWindow(r: AndroidRenderer, canvas: Canvas, st: CanvasState) {
+        // The box is the paged canvas's alone: an infinite canvas has no page to magnify, and the
+        // host has already put the box away when one takes the pane ([CanvasState.zoomWindowAllowed]).
+        if (!st.zoomWindowAllowed) return
+        st.layoutZoomWindow()
+        val zw = st.zoomWindow
+        if (!zw.visible) return
+        // A box not yet laid on a page has no target to magnify, so it has nothing to paint.
+        if (!zw.initialized || zw.pageIndex < 0) return
+        val target = zw.target
+        if (target.w <= 0.0 || target.h <= 0.0) return
+        val box = zw.boxRect()
+        if (box.w <= 0.0 || box.h <= 0.0) return
+
+        // Where the box is pointing, drawn on the page itself.
+        val origin = st.origin()
+        r.withSave {
+            r.translate(origin.x, origin.y)
+            r.scale(st.zoom, st.zoom)
+            r.strokeRect(target, Pen(st.palette.accent, ZOOM_WINDOW_LINE, cosmetic = true))
+        }
+
+        canvas.save()
+        canvas.clipRect(box.left.toFloat(), box.top.toFloat(), box.right.toFloat(), box.bottom.toFloat())
+        // Paper first: a target flush with a page edge still shows paper under the whole box.
+        r.fillRect(box, st.palette.paper)
+        r.withSave {
+            r.translate(box.left, box.top)
+            r.scale(zw.magnification, zw.magnification)
+            r.translate(-target.left, -target.top)
+            // Every page the target touches, not just the ones the viewport shows: the box may point
+            // at a page scrolled out of the view, and it must still show that page's ink.
+            for (i in st.pageRects.indices) {
+                val pr = st.pageRects.getOrNull(i) ?: continue
+                if (!pr.intersects(target)) continue
+                val page = st.document.pages.getOrNull(i) ?: continue
+                drawPage(r, st, page, pr, target)
+            }
+            drawZoomWindowInk?.invoke(r)
+        }
+        canvas.restore()
+
+        // The box's own frame, over its content and the page's ink beneath it.
+        r.strokeRect(box, Pen(st.palette.accent, ZOOM_WINDOW_LINE + 0.4, cosmetic = true))
     }
 
     /**
@@ -955,5 +1027,8 @@ class CanvasView @JvmOverloads constructor(
 
         /** How long [publishThen] waits for a frame before running the action anyway (ms). */
         private const val FRAME_COMMIT_TIMEOUT_MS = 120L
+
+        /** The zoom window's outline width (device px), the target on the page and the box alike. */
+        private const val ZOOM_WINDOW_LINE = 1.4
     }
 }

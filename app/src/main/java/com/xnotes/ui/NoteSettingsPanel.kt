@@ -890,6 +890,16 @@ private fun ViewPage(editor: Editor, s: ViewState, onBack: () -> Unit, onFilters
                 ) { editor.pickAutoScrollSpeed(it.roundToInt()) }
             }
         }
+        CardDivider()
+        // The zoom window is a writing aid rather than a View setting, so it never stirs the
+        // "Default for all notes" row. Its box is the note's own, and starts off in every note.
+        // It magnifies a page, so it is refused outright while an infinite canvas holds the pane:
+        // the switch is disabled there, and the editor and controller refuse it too.
+        PanelSwitch(
+            stringResource(R.string.caption_zoom_window),
+            editor.zoomWindowOn,
+            enabled = !editor.canvasOpen,
+        ) { editor.setZoomWindow(it) }
     }
     Spacer(Modifier.height(16.dp))
     PanelCaption(stringResource(R.string.rotate))
