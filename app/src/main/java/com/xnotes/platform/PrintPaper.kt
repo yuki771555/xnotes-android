@@ -23,8 +23,10 @@ enum class PrintPaper(val shortPt: Float, val longPt: Float) {
     companion object {
         /**
          * How far, in points, a page's sides may sit from a paper's and still be that paper. A PDF
-         * writes whole points, so A4's 595.28x841.89 arrives as 595x842; a note's export is exact,
-         * and no two of these papers come within 100 pt of each other on either side.
+         * writes whole points, so A4's 595.28x841.89 arrives as 595x842. Both sides have to match,
+         * and three points is well inside the closest pair: A4 and Letter stand 16.72 pt apart on
+         * the short side and 49.89 pt on the long one, while Letter and Legal, which share a short
+         * side exactly, sit 216 pt apart on the long one.
          */
         const val MATCH_PT = 3f
 

@@ -1359,6 +1359,7 @@ private fun ExplorerSection(
         openBeside = calls.openBeside(e.documentUri)?.let { go -> { previewing = null; go() } },
         share = { calls.shareFile(e.documentUri) },
         exportPdf = { calls.exportFilePdf(e.documentUri) },
+        print = { calls.printFile(e.documentUri) },
         color = { c -> recolor(listOf(e), c) },
     )
 

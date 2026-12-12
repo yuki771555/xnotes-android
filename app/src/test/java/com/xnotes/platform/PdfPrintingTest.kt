@@ -59,6 +59,23 @@ class PdfPrintingTest {
     }
 
     @Test
+    fun aCroppedPageIsMeasuredInsideItsCropBox() {
+        // An imported PDF can crop a page smaller than its media box; the cropped part is what is
+        // shown, and so what prints. Here an A5 crop of an A4 page prints on A5.
+        val file = File.createTempFile("print", ".pdf").apply { deleteOnExit() }
+        PDDocument().use { doc ->
+            doc.addPage(PDPage(PDRectangle(595.28f, 841.89f)).apply { cropBox = PDRectangle(419.53f, 595.28f) })
+            doc.save(file)
+        }
+
+        val sheet = PdfPrinting.sheet(file)!!
+
+        assertEquals(PrintPaper.A5, sheet.paper)
+        assertEquals(419.53f, sheet.widthPt, 0.1f)
+        assertEquals(595.28f, sheet.heightPt, 0.1f)
+    }
+
+    @Test
     fun aFileThatIsNotAPdfHasNoSheet() {
         val file = File.createTempFile("print", ".pdf").apply { deleteOnExit() }
         file.writeText("not a pdf")

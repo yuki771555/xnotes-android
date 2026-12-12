@@ -908,19 +908,31 @@ private fun EditorScreen(
 
     // Hand a finished PDF to Android's print framework, which asks for its bytes from a print
     // service of the user's choosing. Reading the page count and paper off the file is PdfBox
-    // work, so it happens off the main thread; the print dialog opens once it is read.
-    fun printPdf(file: java.io.File) {
+    // work, so it happens off the main thread; the print dialog opens once it is read. The job
+    // takes the note's stem for a name, and the adapter owns the temp file from here on: it drops
+    // the file when the print session finishes.
+    fun printPdf(file: java.io.File, stem: String) {
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val sheet = com.xnotes.platform.PdfPrinting.sheet(file)
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                val manager = context.getSystemService(android.content.Context.PRINT_SERVICE) as? android.print.PrintManager
-                val opened = sheet != null && manager != null && runCatching {
-                    manager.print(file.nameWithoutExtension, com.xnotes.platform.PdfPrintDocumentAdapter(file, sheet), android.print.PrintAttributes.Builder().build())
-                }.isSuccess
-                if (!opened) {
-                    file.delete()
-                    editor.message = context.getString(R.string.err_print)
+            try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    val manager = context.getSystemService(android.content.Context.PRINT_SERVICE) as? android.print.PrintManager
+                    val opened = sheet != null && manager != null && runCatching {
+                        manager.print(
+                            stem,
+                            com.xnotes.platform.PdfPrintDocumentAdapter(file, sheet, stem),
+                            com.xnotes.platform.PdfPrintDocumentAdapter.defaultAttributes(sheet),
+                        )
+                    }.isSuccess
+                    if (!opened) {
+                        file.delete()
+                        editor.message = context.getString(R.string.err_print)
+                    }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // The screen went before the dialog could open, so no session owns the file.
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { file.delete() }
+                throw e
             }
         }
     }
@@ -1189,9 +1201,10 @@ private fun EditorScreen(
                 },
                 // Printing reuses that same export: the finished PDF is handed to the print framework.
                 onPrintFile = { uri ->
-                    runPdfExport(stemOf(uri), shareDir = false, counting = countingOf(uri),
+                    val stem = stemOf(uri)
+                    runPdfExport(stem, shareDir = false, counting = countingOf(uri),
                         render = { o, prog, cancel -> editor.exportFileToPdf(uri, o, prog, cancel) },
-                        onReady = { temp -> printPdf(temp) })
+                        onReady = { temp -> printPdf(temp, stem) })
                 },
                 onOpenSplit = { first, second -> guardedAll { openSplit(first, second) } },
                 onShareFiles = { uris -> shareFiles(uris) },

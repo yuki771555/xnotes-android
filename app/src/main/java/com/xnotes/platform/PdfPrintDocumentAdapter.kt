@@ -13,30 +13,19 @@ import java.io.FileOutputStream
 
 /**
  * Hands the PDF a note exported to [file] over to Android's print framework untouched: [sheet]'s
- * page count and paper go into the layout, and the bytes are copied to the spooler as they are, so
- * what prints is what "Export to PDF" writes — no renderer of its own.
+ * page count and paper describe it, and the bytes are copied to the spooler as they are, so what
+ * prints is what "Export to PDF" writes — no renderer of its own.
+ *
+ * The file is the activity's temp export, so this adapter owns it from the first layout on: [onFinish]
+ * drops it once no copy is still reading it.
  */
-class PdfPrintDocumentAdapter(private val file: File, private val sheet: PrintSheet) : PrintDocumentAdapter() {
+class PdfPrintDocumentAdapter(
+    file: File,
+    private val sheet: PrintSheet,
+    private val stem: String,
+) : PrintDocumentAdapter() {
 
-    /** [sheet]'s paper turned the way its pages are, or null for a size no standard names. */
-    private val mediaSize: PrintAttributes.MediaSize? = sheet.paper?.let { paper ->
-        val portrait = when (paper) {
-            PrintPaper.A3 -> PrintAttributes.MediaSize.ISO_A3
-            PrintPaper.A4 -> PrintAttributes.MediaSize.ISO_A4
-            PrintPaper.A5 -> PrintAttributes.MediaSize.ISO_A5
-            PrintPaper.LETTER -> PrintAttributes.MediaSize.NA_LETTER
-            PrintPaper.LEGAL -> PrintAttributes.MediaSize.NA_LEGAL
-        }
-        if (sheet.landscape) portrait.asLandscape() else portrait
-    }
-
-    private fun attributes(): PrintAttributes = PrintAttributes.Builder().apply {
-        mediaSize?.let { setMediaSize(it) }
-        setResolution(PrintAttributes.Resolution("pdf", "pdf", 300, 300))
-        // The page's own margins are part of the PDF, so nothing is added round it.
-        setMinMargins(PrintAttributes.Margins.NO_MARGINS)
-        setColorMode(PrintAttributes.COLOR_MODE_COLOR)
-    }.build()
+    private val temp = PrintTempFile(file)
 
     override fun onLayout(
         oldAttributes: PrintAttributes?,
@@ -49,14 +38,14 @@ class PdfPrintDocumentAdapter(private val file: File, private val sheet: PrintSh
             callback.onLayoutCancelled()
             return
         }
-        val info = PrintDocumentInfo.Builder(file.name)
+        val info = PrintDocumentInfo.Builder("$stem.pdf")
             .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
             .setPageCount(sheet.pageCount)
             .build()
-        // The document's own paper is the job's default; once the framework passes attributes back
-        // (a paper picked in the print dialog) that choice stands and the pages are scaled onto it.
-        val layout = if (oldAttributes == null) attributes() else newAttributes
-        callback.onLayoutFinished(info, layout != newAttributes)
+        // The exported PDF is the same bytes on every pass, so only the first pass says the document
+        // changed and has to be written; a paper picked in the print dialog re-lays out those same
+        // pages, which the spooler scales onto the paper it was given.
+        callback.onLayoutFinished(info, oldAttributes == null)
     }
 
     override fun onWrite(
@@ -69,18 +58,30 @@ class PdfPrintDocumentAdapter(private val file: File, private val sheet: PrintSh
         // copy runs on a thread of its own and the result is reported from there. Every page is
         // written — the file is the whole document and the spooler takes the pages it asked for.
         Thread({
+            if (!temp.beginWrite()) {
+                // The session ended before the copy started, and the file went with it.
+                callback.onWriteFailed(null)
+                return@Thread
+            }
             try {
                 if (copyTo(destination, cancellationSignal)) callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
                 else callback.onWriteCancelled()
             } catch (e: Exception) {
                 if (cancellationSignal.isCanceled) callback.onWriteCancelled() else callback.onWriteFailed(e.message)
+            } finally {
+                temp.endWrite()
             }
         }, "xnotes-print").start()
     }
 
-    /** [file]'s bytes into [destination], or false when the job was cancelled before they all went. */
+    /** The job is printed, cancelled or failed: the temp PDF has done its work. */
+    override fun onFinish() {
+        temp.release()
+    }
+
+    /** The temp PDF's bytes into [destination], or false when the job was cancelled before they all went. */
     private fun copyTo(destination: ParcelFileDescriptor, cancellationSignal: CancellationSignal): Boolean {
-        FileInputStream(file).use { input ->
+        FileInputStream(temp.file).use { input ->
             FileOutputStream(destination.fileDescriptor).use { output ->
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
@@ -93,5 +94,31 @@ class PdfPrintDocumentAdapter(private val file: File, private val sheet: PrintSh
             }
         }
         return !cancellationSignal.isCanceled
+    }
+
+    companion object {
+        /**
+         * The attributes the print job opens on: [sheet]'s paper the way its pages are turned, in
+         * colour, with no margin added — the page's own margins are part of the PDF. No resolution
+         * is named either: the file is not re-rendered at any dpi, so the print service's own stands.
+         */
+        fun defaultAttributes(sheet: PrintSheet): PrintAttributes = PrintAttributes.Builder().apply {
+            mediaSizeOf(sheet)?.let { setMediaSize(it) }
+            setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+            setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+        }.build()
+
+        /** [sheet]'s paper turned the way its pages are, or null for a size no standard names. */
+        private fun mediaSizeOf(sheet: PrintSheet): PrintAttributes.MediaSize? {
+            val portrait = when (sheet.paper) {
+                PrintPaper.A3 -> PrintAttributes.MediaSize.ISO_A3
+                PrintPaper.A4 -> PrintAttributes.MediaSize.ISO_A4
+                PrintPaper.A5 -> PrintAttributes.MediaSize.ISO_A5
+                PrintPaper.LETTER -> PrintAttributes.MediaSize.NA_LETTER
+                PrintPaper.LEGAL -> PrintAttributes.MediaSize.NA_LEGAL
+                null -> return null
+            }
+            return if (sheet.landscape) portrait.asLandscape() else portrait
+        }
     }
 }

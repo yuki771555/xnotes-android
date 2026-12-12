@@ -24,9 +24,11 @@ object PdfPrinting {
     fun sheet(file: File): PrintSheet? = runCatching {
         PDDocument.load(file).use { doc ->
             val page = doc.getPage(0)
-            val box = page.mediaBox
+            // The page as it is shown: an imported PDF may crop a page smaller than its media box,
+            // and PdfBox hands back the media box when a page has no /CropBox of its own.
+            val box = page.cropBox
             // An imported PDF page keeps its /Rotate: a page turned on its side is shown, and so
-            // printed, wider than its media box says.
+            // printed, wider than its box says.
             val quarter = (page.rotation / 90).mod(4)
             val width = if (quarter % 2 == 0) box.width else box.height
             val height = if (quarter % 2 == 0) box.height else box.width
