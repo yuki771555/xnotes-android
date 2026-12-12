@@ -192,6 +192,19 @@ class CanvasState(
     /** The middle of the clear area, where zoom steps anchor. */
     fun clearCenter(): Pt = Pt(insetLeft + clearW / 2.0, insetTop + clearH / 2.0)
 
+    /**
+     * The magnified writing box (page notes only): a magnified box of the page pinned to the bottom
+     * of the screen. It is a view-side aid like the ruler — never part of the note, the model, the
+     * undo stack or the save file — so it lives here rather than in the document. Held on the state
+     * because both the draw loop ([CanvasView]) and the pointer layer ([InteractionController]) read it.
+     */
+    val zoomWindow = ZoomWindow()
+
+    /** Lay the zoom window's box out in the viewport as it stands now: its size, and its target's with it. */
+    fun layoutZoomWindow() {
+        zoomWindow.layout(viewportW.toDouble(), viewportH.toDouble(), insetBottom, devicePxPerDp)
+    }
+
     /** User-set zoom limits (preferences); every zoom path clamps into [minZoom]..[maxZoom]. */
     var minZoom: Double = MIN_ZOOM
     var maxZoom: Double = MAX_ZOOM
