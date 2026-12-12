@@ -411,6 +411,11 @@ class InteractionController(
     /** Whether the live stroke is being written into the zoom window's box rather than on the page. */
     private val inZoomBox: Boolean get() = boxedStroke != null && boxedStroke === liveStroke
 
+    /** Device px per content px on the surface a stroke is written on: the box's own magnification
+     *  for one written through the box, the view's zoom for ink drawn straight on the page. */
+    private fun surfaceScaleFor(boxed: Boolean): Double =
+        if (boxed) state.zoomWindow.magnification else state.zoom
+
     // SNAP (per-sample magnet, live for the current stroke only)
     private var snapEngaged = false
     private var snapTopSide = false                  // which long edge the ink is riding
@@ -716,24 +721,12 @@ class InteractionController(
         val zw = state.zoomWindow
         zw.visible = !zw.visible
         if (zw.visible) {
-            state.layoutZoomWindow()
-            zoomWindowPage()?.let { page -> zw.placeDefault(state.visibleContentRect(), page) }
+            state.layoutZoomWindow()            // its size (and so its target's) in this viewport
+            state.placeZoomWindowOnPageInView()  // each showing lands on the page the eye is on
         } else {
             boxedStroke = null
         }
         requestRender()
-    }
-
-    /** The page the box writes on: the one under its target, else the first one in view, else the first page. */
-    private fun zoomWindowPage(): Rect? {
-        val zw = state.zoomWindow
-        state.pageIndexAtContent(zw.target.center)?.let { return state.pageRects.getOrNull(it) }
-        val visible = state.visibleContentRect()
-        for (i in state.drawablePageRange()) {
-            val pr = state.pageRects.getOrNull(i) ?: continue
-            if (pr.intersects(visible)) return pr
-        }
-        return state.pageRects.firstOrNull()
     }
 
     fun wandEnabled(): Boolean = wandMode
@@ -942,6 +935,11 @@ class InteractionController(
         }
         val isFinger = toolType == MotionEvent.TOOL_TYPE_FINGER
         val free = readOnly || FreePointer.isFree(tool, effectiveTool, isFinger)
+        // A press inside the zoom window's box is the box's, not the paper's: it covers a spot whose
+        // own content lies somewhere else on the page, so hit-testing through it would grab whatever
+        // happens to be behind it. It is taken here, before the ruler, a selection or PDF text can.
+        state.layoutZoomWindow()
+        val boxPress = !readOnly && state.zoomWindow.visible && state.zoomWindow.boxContains(Pt(vx, vy))
 
         // A press off the box while editing. With a finger we defer: a tap commits (re-arming the
         // prior tool), a drag scrolls the page with the edit kept live (decided in handleUp's PAN
@@ -949,7 +947,7 @@ class InteractionController(
         // press never spawns a new box on the same gesture (that double-create was a bug).
         if (editingText != null || editingLabel != null) {
             // On the box being typed in the press is the caret's: a tap places it, a hold selects.
-            if (pressTypes(content, Pt(vx, vy))) {
+            if (!boxPress && pressTypes(content, Pt(vx, vy))) {
                 mode = PointerMode.FLOW_TEXT
                 flowText?.pressAt(content, Pt(vx, vy))
                 return
@@ -965,6 +963,18 @@ class InteractionController(
                 mode = PointerMode.IDLE
                 return
             }
+        }
+
+        if (boxPress) {
+            when {
+                // The box is a writing surface: an ink pen draws into its target, magnified.
+                effectiveTool.isStroke -> beginDraw(content, resolvePressure(e, 0, toolType), effectiveTool, e.eventTime, Pt(vx, vy))
+                // Moving the page is harmless under the box; everything else (eraser, select, lasso,
+                // shapes, tape, text) is swallowed rather than applied to the paper behind it.
+                effectiveTool == Tool.PAN -> beginPan(vx, vy)
+                else -> mode = PointerMode.IDLE
+            }
+            return
         }
 
         // A room's close button takes a press from a pen or a finger alike, and acts once it lifts there.
@@ -1397,47 +1407,33 @@ class InteractionController(
         // it. The whole stroke stays boxed, so a pen that leaves the box mid-stroke never jumps.
         boxedStroke = null
         state.layoutZoomWindow()
-        val boxed = state.zoomWindow.visible && state.zoomWindow.boxContains(downViewport)
-        val ink = if (boxed) state.zoomWindow.boxToContent(downViewport) else content
-        val pageIndex = state.pageIndexAtContent(ink) ?: return
+        val zw = state.zoomWindow
+        val boxed = zw.visible && zw.boxContains(downViewport)
+        val ink = if (boxed) zw.boxToContent(downViewport) else content
+        // A boxed stroke writes on the page the box is pointing at, even one scrolled out of the
+        // viewport the box may still show; ordinary ink on the page under the pen.
+        val pageIndex = (if (boxed) zw.pageIndex else -1)
+            .takeIf { state.pageRects.getOrNull(it) != null }
+            ?: state.pageIndexAtContent(ink) ?: return
         // Reaching here with a live selection means the press landed off it (on it the stylus would
         // have grabbed it): dismiss it. A bare tap that only dismissed is dropped in endDraw.
         strokeDismissedSelection = hasSelection
         if (hasSelection) clearSelection()
+        // The surface the pen is writing on: the page at the view's zoom, or the box at its own
+        // scale. Everything about on-screen size is judged on that surface.
+        val surfaceScale = surfaceScaleFor(boxed)
         // Capture content-px → dp scale now, so the speed pen judges gesture speed in
         // zoom- and density-independent dp regardless of how the stroke is later viewed.
-        val speedScale = state.zoom / state.devicePxPerDp
+        val speedScale = surfaceScale / state.devicePxPerDp
         val cfg0 = configFor(drawTool)
-        // SCALE off: normalise the stroke to its 100%-zoom size by dividing the spatial
-        // dimensions by the draw-time zoom, so it draws at a constant on-screen thickness
-        // whatever zoom you are at. Baked into the snapshot, so it is ordinary ink afterwards.
         // A pen with a colour override always draws in its own colour; otherwise it follows the
-        // toolbar's active ink colour.
+        // toolbar's active ink colour. The widths and dash runs are divided down to that surface.
         val drawColor = cfg0.colorOverride ?: inkColor
-        // The box shows the page magnified, so the nib is divided by that as well: the pen keeps the
-        // size the hand sees in the box, and the ink it leaves on the page is that much thinner.
-        val boxScale = if (boxed) state.zoomWindow.magnification else 1.0
-        val cfg = if (cfg0.scale) {
-            cfg0.copy(
-                rgba = drawColor,
-                baseWidth = cfg0.baseWidth / boxScale,
-                dashLength = cfg0.dashLength / boxScale,
-                dashGap = cfg0.dashGap / boxScale,
-            )
-        } else {
-            val z = state.zoom * boxScale
-            cfg0.copy(
-                rgba = drawColor,
-                baseWidth = cfg0.baseWidth / z,
-                dashLength = cfg0.dashLength / z,
-                dashGap = cfg0.dashGap / z,
-                scale = true,
-            )
-        }
+        val cfg = PenSurface.configFor(cfg0, drawColor, surfaceScale)
         val straight = drawTool == Tool.HIGHLIGHTER && cfg.straightLine
         val stroke = Stroke(
             drawTool, cfg, speedScale = speedScale, straight = straight,
-            smoothScale = smoothScaleFor(state.zoom),
+            smoothScale = smoothScaleFor(surfaceScale),
         )
         // Live until pen-up, so lift-time rules (the calligraphy dot swell) can't fire mid-draw.
         stroke.finished = false
@@ -1728,25 +1724,27 @@ class InteractionController(
     /**
      * The box follows the writing: a stroke whose end ran into the box's advance margin shifts the
      * target on — and wraps to a new line at the page's right edge — so the next stroke starts where
-     * the hand expects. A stroke that stayed inside the box moves nothing.
+     * the hand expects. A stroke that stayed inside the box moves nothing, and neither does ink drawn
+     * straight on the page: only a stroke written through the box, on the page it points at, steps it.
      */
     private fun followZoomWindow(stroke: Stroke, pageIndex: Int) {
         val zw = state.zoomWindow
-        if (!zw.visible) return
         val end = stroke.samples.lastOrNull() ?: return
         // Samples are in the page's space; the box works in content space.
-        if (zw.advanceIfNeeded(state.fromPageSpace(pageIndex, Pt(end.x, end.y)).x) == ZoomAdvance.NONE) return
+        val x = state.fromPageSpace(pageIndex, Pt(end.x, end.y)).x
+        if (zw.advanceFor(inZoomBox, pageIndex, x) == ZoomAdvance.NONE) return
         requestRender()
     }
 
     /** Pen-up sample reduction: like the capture gate, the tolerance is screen-space — viewport
-     *  px at the draw zoom (÷ zoom → content px), capped so zoomed-out ink keeps content fidelity.
+     *  px at the draw surface's scale (÷ scale → content px), capped so zoomed-out ink keeps content
+     *  fidelity. A boxed stroke's surface is the box, so its magnification stands in for the zoom.
      *  The stroke's just-built geometry supplies the half-width channel, so pressure/speed width
      *  variation survives the reduction. */
     private fun simplifyForCommit(stroke: Stroke) {
         stroke.freezeSpeedWidths()
         if (StrokeSimplify.enabled && !stroke.straight) {
-            val eps = (SIMPLIFY_EPS / state.zoom).coerceAtMost(SIMPLIFY_EPS)
+            val eps = (SIMPLIFY_EPS / surfaceScaleFor(inZoomBox)).coerceAtMost(SIMPLIFY_EPS)
             val slim = StrokeSimplify.simplify(
                 stroke.samples, stroke.geometry().halfWidths, eps,
                 stroke.smoothScale, stroke.config.directionStrength,

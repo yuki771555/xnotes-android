@@ -7820,6 +7820,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         controller.commitTextEdit()
         controller.clearSelection()
         controller.resetGestureState() // drop the outgoing note's fling/elastic so it can't bleed in
+        setZoomWindow(false) // the magnified writing box starts off in every note
         clearPageSelection()
         state.document = doc
         rebuildPdfSource()
@@ -8235,8 +8236,10 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
 
     /** Turn the magnified writing box on or off; a no-op when it already is what [on] asks for. */
     fun setZoomWindow(on: Boolean) {
-        if (on == controller.zoomWindowVisible()) return
-        controller.toggleZoomWindow()
+        // The box itself is the controller's, but the switch reads this state: it is read back from
+        // the box on every call, so the two cannot drift apart into a switch that is stuck on with
+        // the box off (or the other way round) after a note was swapped under the editor.
+        if (on != controller.zoomWindowVisible()) controller.toggleZoomWindow()
         zoomWindowOn = controller.zoomWindowVisible()
     }
 
@@ -10815,6 +10818,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
         history.clear()
         controller.clearSelection()
         controller.resetGestureState() // drop the outgoing note's fling/elastic so it can't bleed in
+        setZoomWindow(false) // the magnified writing box starts off in every note
         clearPageSelection()
         state.invalidateAllCaches()
         state.relayout()
@@ -11049,6 +11053,7 @@ class Editor(context: Context, val pane: Pane = Pane.PRIMARY) : ToolPopupHost, S
     private fun showBlank() {
         controller.clearSelection()
         controller.resetGestureState()
+        setZoomWindow(false) // the magnified writing box starts off in every note
         state.document = blankDocument()
         rebuildPdfSource()
         adoptOpenPdf(state.document)

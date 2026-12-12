@@ -200,9 +200,56 @@ class CanvasState(
      */
     val zoomWindow = ZoomWindow()
 
-    /** Lay the zoom window's box out in the viewport as it stands now: its size, and its target's with it. */
+    /**
+     * Lay the zoom window's box out in the viewport as it stands now: its size, its target's with it,
+     * and its magnification for this view's zoom. The box's page is re-read from the layout first, so
+     * a page inserted, deleted or rotated, or a change of viewing mode, never leaves the target
+     * hanging off a rect its page has moved away from. A box that is shown without a target is placed
+     * on the page in view.
+     */
     fun layoutZoomWindow() {
-        zoomWindow.layout(viewportW.toDouble(), viewportH.toDouble(), insetBottom, devicePxPerDp)
+        val zw = zoomWindow
+        if (zw.pageIndex >= 0) {
+            val pr = pageRects.getOrNull(zw.pageIndex)
+            if (pr != null) zw.page = pr else zw.forgetPage()
+        }
+        zw.layout(viewportW.toDouble(), viewportH.toDouble(), insetBottom, devicePxPerDp, zoom)
+        if (zw.visible && !zw.initialized) placeZoomWindowOnPageInView()
+    }
+
+    /**
+     * Place the box's target where the page in view is showing, so the box magnifies what the eye is
+     * already on rather than whichever page it was last used over. A box not yet laid out (no
+     * viewport) has no size to place, so it waits for the layout to come.
+     */
+    fun placeZoomWindowOnPageInView() {
+        val zw = zoomWindow
+        if (zw.boxWidthPx <= 0.0 || zw.boxHeightPx <= 0.0) return
+        val i = pageInView() ?: return
+        val pr = pageRects.getOrNull(i) ?: return
+        zw.placeDefault(visibleContentRect(), pr, i)
+    }
+
+    /** Index of the page the viewport is showing: the one covering most of it, else the one at its centre. */
+    private fun pageInView(): Int? {
+        if (pageRects.isEmpty()) return null
+        val view = visibleContentRect()
+        var best = -1
+        var bestArea = 0.0
+        for (i in drawablePageRange()) {
+            val pr = pageRects.getOrNull(i) ?: continue
+            val w = min(pr.right, view.right) - max(pr.left, view.left)
+            val h = min(pr.bottom, view.bottom) - max(pr.top, view.top)
+            if (w <= 0.0 || h <= 0.0) continue
+            val area = w * h
+            if (area > bestArea) {
+                bestArea = area
+                best = i
+            }
+        }
+        // Nothing showing (the viewport sits in the gap between pages): the page nearest its centre.
+        if (best >= 0) return best
+        return currentPageIndex().takeIf { pageRects.getOrNull(it) != null }
     }
 
     /** User-set zoom limits (preferences); every zoom path clamps into [minZoom]..[maxZoom]. */

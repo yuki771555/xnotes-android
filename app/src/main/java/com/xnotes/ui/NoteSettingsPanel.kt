@@ -893,6 +893,9 @@ private fun ViewPage(editor: Editor, s: ViewState, onBack: () -> Unit, onFilters
         CardDivider()
         // The zoom window is a writing aid rather than a View setting, so it never stirs the
         // "Default for all notes" row. Its box is the note's own, and starts off in every note.
+        // Page notes only: this panel is the paged editor's, and the infinite canvas keeps its own
+        // toolbar and settings, so there is nothing here to turn the box on over a canvas that
+        // cannot draw one.
         PanelSwitch(stringResource(R.string.caption_zoom_window), editor.zoomWindowOn) { editor.setZoomWindow(it) }
     }
     Spacer(Modifier.height(16.dp))

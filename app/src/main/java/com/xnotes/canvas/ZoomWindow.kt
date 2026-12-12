@@ -24,7 +24,9 @@ enum class ZoomAdvance {
  *
  * The box lives in **viewport pixels** and the target in **content pixels**, and the target maps
  * exactly onto the box — its top-left to the box's, its bottom-right to the box's — so a point in
- * the box is a point in content space and back again. The box follows the pen: writing into the
+ * the box is a point in content space and back again. [magnification] is device px per content px,
+ * and [layout] keeps it in step with the view's own zoom ([magnificationFor]), so the box always
+ * magnifies what the view shows by the same amount. The box follows the pen: writing into the
  * margin near the target's right edge shifts the target right, and at the page's right edge it wraps
  * to a new line, a line height down. The target never leaves [page].
  *
@@ -34,7 +36,7 @@ class ZoomWindow {
     /** Whether the box is on. */
     var visible = false
 
-    /** How much larger than the page the target rect shows in the box. */
+    /** Device px per content px the target is drawn at in the box; [layout] keeps it in step with the view's zoom. */
     var magnification = MAGNIFICATION
 
     // The box's own footprint on screen, in viewport px.
@@ -53,6 +55,9 @@ class ZoomWindow {
 
     /** The page the target sits on, in content space: the target never leaves these bounds. */
     var page = Rect(0.0, 0.0, 0.0, 0.0)
+
+    /** Index of [page] among the canvas's pages, or −1 while the box has not been placed on one. */
+    var pageIndex = -1
 
     /** Content x each new line starts at: where the box was placed, so lines line up down the page. */
     var lineStartX = 0.0
@@ -83,14 +88,16 @@ class ZoomWindow {
         Rect((viewport.w - boxWidthPx) / 2.0, viewport.h - boxHeightPx - bottomInsetPx, boxWidthPx, boxHeightPx)
 
     /**
-     * Lay the box out in the viewport as it stands: its width and height (and so the target's),
-     * the space kept under it, and the line a newline steps by. Re-clamps the target to its page,
-     * since a resize or rotation must not leave it hanging off the edge.
+     * Lay the box out in the viewport as it stands: its width and height (and so the target's), the
+     * space kept under it, the line a newline steps by, and the magnification for a view showing the
+     * page at [zoom] device px per content px. Re-clamps the target to its page, since a resize, a
+     * rotation or a zoom change must not leave it hanging off the edge.
      */
-    fun layout(viewportW: Double, viewportH: Double, bottomInsetPx: Double, density: Double) {
+    fun layout(viewportW: Double, viewportH: Double, bottomInsetPx: Double, density: Double, zoom: Double = 1.0) {
         if (viewportW <= 0.0 || viewportH <= 0.0) return
         viewport = Rect(0.0, 0.0, viewportW, viewportH)
         this.bottomInsetPx = bottomInsetPx
+        magnification = magnificationFor(zoom)
         boxWidthPx = min(viewportW * WIDTH_FRACTION, MAX_WIDTH_DP * density)
         boxHeightPx = min(BOX_HEIGHT_DP * density, viewportH * MAX_HEIGHT_FRACTION)
         lineHeightPx = targetH * LINE_FRACTION
@@ -113,16 +120,24 @@ class ZoomWindow {
     }
 
     /**
-     * Place a sensible target the first time the box is shown: on [pageBounds], at the corner of
-     * it that is showing, so the box magnifies what the eye is already on.
+     * Place a sensible target the first time the box is shown on [pageBounds] ([index] naming that
+     * page): at the corner of it that is showing, so the box magnifies what the eye is already on.
      */
-    fun placeDefault(visible: Rect, pageBounds: Rect) {
+    fun placeDefault(visible: Rect, pageBounds: Rect, index: Int = -1) {
         page = pageBounds
+        pageIndex = index
         targetLeft = fit(visible.left, pageBounds.left, pageBounds.right - targetW)
         targetTop = fit(visible.top, pageBounds.top, pageBounds.bottom - targetH)
         lineStartX = targetLeft
         initialized = true
         clampToPage()
+    }
+
+    /** Drop the page the target was placed on: a page deleted, or the box about to be placed again. */
+    fun forgetPage() {
+        page = Rect(0.0, 0.0, 0.0, 0.0)
+        pageIndex = -1
+        initialized = false
     }
 
     /** Keep the target inside [page]; a target larger than the page centres on it. */
@@ -131,6 +146,14 @@ class ZoomWindow {
         targetLeft = fit(targetLeft, page.left, page.right - targetW)
         targetTop = fit(targetTop, page.top, page.bottom - targetH)
     }
+
+    /**
+     * The step a committed stroke earns the box: only one written *through* the box ([boxed]) on the
+     * page the box is pointing at ([strokePage]) moves it. Ink drawn straight on the page never does,
+     * however near the target's right edge it lands.
+     */
+    fun advanceFor(boxed: Boolean, strokePage: Int, x: Double): ZoomAdvance =
+        if (boxed && strokePage == pageIndex) advanceIfNeeded(x) else ZoomAdvance.NONE
 
     /**
      * Follow the writing: [x] is the content x of the latest committed stroke's end. Past the
@@ -172,8 +195,24 @@ class ZoomWindow {
         if (lo > hi) (lo + hi) / 2.0 else v.coerceIn(lo, hi)
 
     companion object {
-        /** The box shows the page this much larger than the view does at 100%. */
+        /**
+         * The least the box magnifies the page, in device px per content px: writing stays a
+         * comfortable size even with the note itself zoomed far out.
+         */
         const val MAGNIFICATION = 2.0
+
+        /** How much larger than the view the box shows the page, so a line in it stays comfortable. */
+        private const val MAGNIFICATION_FACTOR = 2.0
+
+        /**
+         * The magnification the box wants over a view showing the page at [zoom] device px per
+         * content px: [MAGNIFICATION_FACTOR] times the view's own scale, so the box always magnifies
+         * by the same amount — zooming the view in never flattens the box into the page it is meant
+         * to enlarge, whatever the display density — down to a floor of [MAGNIFICATION] for a note
+         * zoomed right out.
+         */
+        fun magnificationFor(zoom: Double): Double =
+            if (!zoom.isFinite() || zoom <= 0.0) MAGNIFICATION else max(MAGNIFICATION, zoom * MAGNIFICATION_FACTOR)
 
         /** Share of the viewport the box spans, and the widest it may get (dp), so it stays a box. */
         private const val WIDTH_FRACTION = 0.92

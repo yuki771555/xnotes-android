@@ -718,10 +718,13 @@ class CanvasView @JvmOverloads constructor(
             r.translate(box.left, box.top)
             r.scale(zw.magnification, zw.magnification)
             r.translate(-target.left, -target.top)
-            for (i in st.drawablePageRange()) {
+            // Every page the target touches, not just the ones the viewport shows: the box may point
+            // at a page scrolled out of the view, and it must still show that page's ink.
+            for (i in st.pageRects.indices) {
                 val pr = st.pageRects.getOrNull(i) ?: continue
                 if (!pr.intersects(target)) continue
-                drawPage(r, st, st.document.pages[i], pr, target)
+                val page = st.document.pages.getOrNull(i) ?: continue
+                drawPage(r, st, page, pr, target)
             }
             drawZoomWindowInk?.invoke(r)
         }

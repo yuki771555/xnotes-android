@@ -2,6 +2,8 @@ package com.xnotes.canvas
 
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.tools.InkPalette
+import com.xnotes.core.tools.ToolConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -21,6 +23,7 @@ class ZoomWindowTest {
     /** The same box, on a 1000x1000 page at its top-left, with lines starting at the page's edge. */
     private fun onPage() = window().apply {
         page = Rect(0.0, 0.0, 1000.0, 1000.0)
+        pageIndex = 0
         lineStartX = 0.0
         lineHeightPx = 100.0
         initialized = true
@@ -139,9 +142,43 @@ class ZoomWindowTest {
 
     @Test fun anAdvanceNeverLeavesThePage() {
         val zw = onPage()
-        zw.targetLeft = 700.0 // half the page's width from the step's end
-        assertEquals(ZoomAdvance.RIGHT, zw.advanceIfNeeded(975.0))
-        assertEquals(800.0, zw.targetLeft, 1e-9) // stopped at the page's right edge, not 700 + the 100 step
+        zw.targetLeft = 750.0 // room for only part of the 100 step before the page's right edge
+        // 940 is inside the target (750..950) and past its advance margin, so it does move the box.
+        assertEquals(ZoomAdvance.RIGHT, zw.advanceIfNeeded(940.0))
+        assertEquals(800.0, zw.targetLeft, 1e-9) // stopped at the page's right edge, not 750 + the 100 step
+    }
+
+    @Test fun onlyAStrokeWrittenInTheBoxStepsIt() {
+        val zw = onPage()
+        // Ink drawn straight on the page, however near the target's right edge: the box stays put.
+        assertEquals(ZoomAdvance.NONE, zw.advanceFor(boxed = false, strokePage = 0, x = 990.0))
+        assertEquals(0.0, zw.targetLeft, 1e-9)
+        // A boxed stroke on some other page is somewhere else entirely: no step either.
+        assertEquals(ZoomAdvance.NONE, zw.advanceFor(boxed = true, strokePage = 3, x = 990.0))
+        assertEquals(0.0, zw.targetLeft, 1e-9)
+        // Written through the box on the page it points at, it steps as any boxed stroke does.
+        assertEquals(ZoomAdvance.RIGHT, zw.advanceFor(boxed = true, strokePage = 0, x = 190.0))
+        assertEquals(100.0, zw.targetLeft, 1e-9)
+    }
+
+    @Test fun theBoxMagnifiesWhateverTheViewShows() {
+        val zw = ZoomWindow().apply { visible = true }
+        // Zoomed in, the box keeps magnifying by the same factor rather than flattening into the
+        // page: at 4x the view it shows content at 8 device px, not at the view's 4.
+        zw.layout(viewportW = 1000.0, viewportH = 800.0, bottomInsetPx = 0.0, density = 1.0, zoom = 4.0)
+        assertEquals(8.0, zw.magnification, 1e-9)
+        assertEquals(2.0, zw.magnification / 4.0, 1e-9) // always twice the view
+        assertEquals(65.0, zw.targetW, 1e-9) // 520 box px seen at 8x
+        assertEquals(16.5, zw.targetH, 1e-9)
+        // A view at 2x — fit width on a dense screen — is magnified too, not matched.
+        zw.layout(viewportW = 1000.0, viewportH = 800.0, bottomInsetPx = 0.0, density = 1.0, zoom = 2.0)
+        assertEquals(4.0, zw.magnification, 1e-9)
+        assertEquals(130.0, zw.targetW, 1e-9)
+        // Zoomed right out, the floor keeps the box writable instead of shrinking with the view.
+        zw.layout(viewportW = 1000.0, viewportH = 800.0, bottomInsetPx = 0.0, density = 1.0, zoom = 0.25)
+        assertEquals(ZoomWindow.MAGNIFICATION, zw.magnification, 1e-9)
+        assertEquals(2.0, ZoomWindow.magnificationFor(0.25), 1e-9)
+        assertEquals(6.0, ZoomWindow.magnificationFor(3.0), 1e-9)
     }
 
     @Test fun clampingPullsTheTargetOnToThePage() {
@@ -169,10 +206,11 @@ class ZoomWindowTest {
 
     @Test fun placeDefaultStartsWhereThePageShows() {
         val zw = window()
-        zw.placeDefault(visible = Rect(120.0, 240.0, 600.0, 400.0), pageBounds = Rect(0.0, 0.0, 1000.0, 1000.0))
+        zw.placeDefault(visible = Rect(120.0, 240.0, 600.0, 400.0), pageBounds = Rect(0.0, 0.0, 1000.0, 1000.0), index = 2)
         assertEquals(120.0, zw.targetLeft, 1e-9)
         assertEquals(240.0, zw.targetTop, 1e-9)
         assertEquals(120.0, zw.lineStartX, 1e-9) // lines stack from where the box started
+        assertEquals(2, zw.pageIndex) // the page it was placed on, so later strokes know where they are
         assertTrue(zw.initialized)
     }
 
@@ -188,5 +226,33 @@ class ZoomWindowTest {
         assertEquals(ZoomAdvance.NONE, zw.advanceIfNeeded(999.0))
         assertEquals(0.0, zw.targetLeft, 1e-9)
         assertEquals(0.0, zw.targetTop, 1e-9)
+    }
+
+    @Test fun aPageSizedPenLeavesTheSameInkInTheBoxAsOnThePage() {
+        val cfg = ToolConfig(baseWidth = 4.0, scale = true)
+        // Straight on the page: the width is a page width, so no surface divides it.
+        val direct = PenSurface.configFor(cfg, InkPalette.DEFAULT, surfaceScale = 3.0)
+        // Through the box: magnified with the page, so the ink on the page is the same width — not
+        // half of it, as dividing by the box's magnification as well would leave.
+        val boxed = PenSurface.configFor(cfg, InkPalette.DEFAULT, surfaceScale = 6.0)
+        assertEquals(4.0, direct.baseWidth, 1e-9)
+        assertEquals(4.0, boxed.baseWidth, 1e-9)
+    }
+
+    @Test fun aScreenSizedPenKeepsItsSizeOnWhicheverSurfaceItIsWrittenOn() {
+        val cfg = ToolConfig(baseWidth = 4.0, scale = false, dashLength = 10.0, dashGap = 8.0)
+        // A screen-sized pen is divided by the surface's own scale, so its on-screen width — the ink
+        // as the hand sees it — is the same at any zoom, in the box as on the page.
+        for (surface in listOf(1.0, 2.0, 4.0, 8.0)) {
+            val c = PenSurface.configFor(cfg, InkPalette.DEFAULT, surfaceScale = surface)
+            assertTrue(c.scale) // baked in as a page-sized stroke, so it is ordinary ink afterwards
+            assertEquals(4.0, c.baseWidth * surface, 1e-9)
+            assertEquals(10.0, c.dashLength * surface, 1e-9)
+            assertEquals(8.0, c.dashGap * surface, 1e-9)
+        }
+        // The box is its own surface, at twice the view: the ink it leaves on the page is thinner by
+        // exactly that, and never by the view's zoom and the box's magnification both.
+        assertEquals(2.0, PenSurface.configFor(cfg, InkPalette.DEFAULT, surfaceScale = 2.0).baseWidth, 1e-9)
+        assertEquals(1.0, PenSurface.configFor(cfg, InkPalette.DEFAULT, surfaceScale = 4.0).baseWidth, 1e-9)
     }
 }
