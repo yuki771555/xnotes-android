@@ -6,6 +6,17 @@ import org.junit.Test
 
 class AuroraTest {
 
+    @Test fun dopagakiRunsTwoLapsOnTheSharedClock() {
+        fun glows(phase: Float) = Aurora.glowsAt(dark = true, phase = phase, extravagant = true)
+        val still = glows(0f)
+        assertEquals(7, still.size)
+        assertEquals(still, glows(0.5f))
+        assertEquals(still, glows(1f))
+        assertTrue(still.zip(glows(0.125f)).all { (a, b) -> a.x != b.x || a.y != b.y })
+        assertTrue(still.map { it.radius }.average() > Aurora.glowsAt(true, 0f).map { it.radius }.average())
+        assertEquals(6, Aurora.rainbowStops.distinct().size)
+    }
+
     @Test fun phaseZeroIsTheStillDeskAndALapReturnsToIt() {
         for (dark in listOf(true, false)) {
             val seats = Aurora.glowsAt(dark, 0f)

@@ -28,7 +28,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -36,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
 import com.xnotes.canvas.FocusPenPro
+import com.xnotes.ui.theme.Aurora
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.delay
@@ -64,6 +67,7 @@ private val INK_NAMES = listOf(R.string.hue_black, R.string.hue_red, R.string.hu
 @Composable
 fun BoxScope.InkCycleHud(editor: Editor) {
     val palette = LocalPalette.current
+    val context = LocalContext.current
     var visible by remember { mutableStateOf(false) }
     val pop = remember { Animatable(1f) }
     // The count this HUD was composed with: a fresh HUD (a surface switch, a return from the
@@ -73,8 +77,12 @@ fun BoxScope.InkCycleHud(editor: Editor) {
     LaunchedEffect(editor.inkCycleShown) {
         if (editor.inkCycleShown == 0 || editor.inkCycleShown == composedWith) return@LaunchedEffect
         visible = true
-        pop.snapTo(1.14f)
-        pop.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium))
+        val boost = palette.extravagant && palette.auroraAnimated && Aurora.motionAllowed(context)
+        pop.snapTo(if (boost) 1.25f else 1.14f)
+        pop.animateTo(1f, spring(
+            dampingRatio = if (boost) 0.35f else Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ))
     }
     LaunchedEffect(editor.inkCycleShown, visible) {
         if (!visible) return@LaunchedEffect
@@ -110,7 +118,21 @@ fun BoxScope.InkCycleHud(editor: Editor) {
                     Box(
                         Modifier
                             .size(size)
-                            .then(if (armed) Modifier.border(2.5.dp, (if (palette.aurora) com.xnotes.ui.theme.Aurora.ring else palette.text).toComposeColor(), CircleShape).padding(3.dp) else Modifier)
+                            .then(when {
+                                !armed -> Modifier
+                                palette.extravagant -> {
+                                    val rainbow = remember {
+                                        val stops = Aurora.rainbowStops
+                                        Brush.sweepGradient((stops + stops.first()).map { it.toComposeColor() })
+                                    }
+                                    Modifier.border(3.5.dp, rainbow, CircleShape).padding(4.dp)
+                                }
+                                else -> Modifier.border(
+                                    2.5.dp,
+                                    (if (palette.aurora) Aurora.ring else palette.text).toComposeColor(),
+                                    CircleShape,
+                                ).padding(3.dp)
+                            })
                             .clip(CircleShape)
                             .background(ink.toComposeColor())
                             .border(1.dp, palette.border.toComposeColor(), CircleShape),

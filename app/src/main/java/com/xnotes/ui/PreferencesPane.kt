@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
@@ -251,8 +250,9 @@ fun PreferencesPane(
                 Chip(stringResource(R.string.theme_oled), prefs.uiAppearance == "oled") { update(prefs.copy(uiAppearance = "oled")) }
                 Chip(stringResource(R.string.theme_aurora), prefs.uiAppearance == "aurora") { update(prefs.copy(uiAppearance = "aurora")) }
                 Chip(stringResource(R.string.theme_aurora_light), prefs.uiAppearance == "aurora_light") { update(prefs.copy(uiAppearance = "aurora_light")) }
+                Chip(stringResource(R.string.theme_dopagaki), prefs.uiAppearance == "dopagaki") { update(prefs.copy(uiAppearance = "dopagaki")) }
             }
-            if (prefs.uiAppearance == "aurora" || prefs.uiAppearance == "aurora_light") {
+            if (prefs.uiAppearance == "aurora" || prefs.uiAppearance == "aurora_light" || prefs.uiAppearance == "dopagaki") {
                 CheckRow(stringResource(R.string.pref_aurora_animation), prefs.auroraAnimation) { update(prefs.copy(auroraAnimation = it)) }
             }
             val systemColours = prefs.materialMode == MaterialColourMode.SYSTEM

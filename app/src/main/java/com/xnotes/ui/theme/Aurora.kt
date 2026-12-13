@@ -96,7 +96,22 @@ object Aurora {
     private val darkOrbits by lazy { buildOrbits(true) }
     private val lightOrbits by lazy { buildOrbits(false) }
 
-    private fun orbits(dark: Boolean) = if (dark) darkOrbits else lightOrbits
+    internal val rainbowStops = listOf(0x398AFF, 0xB15AFF, 0xFF369C, 0xFF9328, 0x52FF89, 0x18EDFF).map(::rgba)
+
+    private val neonOrbits by lazy {
+        listOf(
+            Orbit(rgba(0x123ADC), rgba(0x228AFF), 0.10f, 0.04f, 0.94f, 0.23f, 0.16f, 0.26f, 0.0, 1, 1f),
+            Orbit(rgba(0x7711C7), rgba(0xC541FF), 0.48f, 0.01f, 0.90f, 0.26f, 0.17f, 0.28f, 2.1, 1, 1f),
+            Orbit(rgba(0xDB096C), rgba(0xFF36B5), 0.90f, 0.08f, 0.92f, 0.22f, 0.16f, 0.26f, 4.2, 1, 1f),
+            Orbit(rgba(0xD84308), rgba(0xFFAA16), 0.96f, 0.55f, 0.74f, 0.17f, 0.26f, 0.28f, 1.6, 1, 1f),
+            Orbit(rgba(0x008D57), rgba(0x35FF87), 0.76f, 0.98f, 0.78f, 0.26f, 0.16f, 0.30f, 3.6, 2, 1f),
+            Orbit(rgba(0x007ABB), rgba(0x00FAFF), 0.19f, 0.98f, 0.80f, 0.26f, 0.17f, 0.30f, 1.0, 2, 1f),
+            Orbit(rgba(0xA106B9), rgba(0xFF31ED), 0.02f, 0.55f, 0.72f, 0.16f, 0.24f, 0.28f, 5.4, 1, 1f),
+        )
+    }
+
+    // Two full laps per shared clock cycle, including the rim. Keep all clock holds intact.
+    internal fun lap(phase: Float, extravagant: Boolean) = if (extravagant) (phase * 2f) % 1f else phase
 
     private fun buildOrbits(dark: Boolean): List<Orbit> {
         // Geometry is shared; only the tones change. Light's vivid end is a saturated
@@ -138,7 +153,17 @@ object Aurora {
      * the still one, for animation off, battery saver or a stroke in progress — and a full
      * lap returns to it exactly, the double-speed pair included.
      */
-    internal fun glowsAt(dark: Boolean, phase: Float): List<Glow> = orbits(dark).map { o ->
+    internal fun glowsAt(dark: Boolean, phase: Float, extravagant: Boolean = false): List<Glow> {
+        val orbits = when {
+            extravagant -> neonOrbits
+            dark -> darkOrbits
+            else -> lightOrbits
+        }
+        val at = lap(phase, extravagant)
+        return orbits.map { glowAt(it, at) }
+    }
+
+    private fun glowAt(o: Orbit, phase: Float): Glow {
         val angle = 2 * PI * phase * o.laps + o.offset
         // The colour pulse runs a third of a lap ahead of the orbit, so a glow flares as
         // it arrives somewhere new rather than at the same extreme every time. One way it
@@ -147,7 +172,7 @@ object Aurora {
         val pulse = sin(angle + 2.0).toFloat()
         val colour = if (pulse >= 0f) mix(o.colour, o.vivid, pulse * o.pulse)
             else o.colour.withAlpha((255 * (1f + pulse * 0.40f)).toInt())
-        Glow(
+        return Glow(
             colour = colour,
             x = o.seatX + o.x * sin(angle).toFloat(),
             y = o.seatY + o.y * cos(angle).toFloat(),
@@ -188,7 +213,7 @@ object Aurora {
      */
     fun deskBitmap(width: Int, height: Int, palette: Palette, phase: Float): Bitmap? {
         if (width <= 0 || height <= 0) return null
-        val key = "$width/$height/${palette.isDark}/$phase"
+        val key = "$width/$height/${palette.isDark}/${palette.extravagant}/$phase"
         cached[key]?.let { return it }
         val w = (width / 6).coerceAtLeast(1)
         val h = (height / 6).coerceAtLeast(1)
@@ -196,7 +221,7 @@ object Aurora {
         val canvas = Canvas(bitmap)
         canvas.drawColor(palette.bg.toArgb())
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        for (glow in glowsAt(palette.isDark, phase)) {
+        for (glow in glowsAt(palette.isDark, phase, palette.extravagant)) {
             paint.shader = RadialGradient(
                 glow.x * w, glow.y * h, (glow.radius * w).coerceAtLeast(1f),
                 glow.colour.toArgb(), glow.colour.withAlpha(0).toArgb(), Shader.TileMode.CLAMP,
@@ -289,12 +314,15 @@ internal fun rememberAuroraPhase(moving: Boolean, dark: Boolean): State<Float> {
 @Composable
 fun Modifier.auroraRim(shape: Shape, palette: Palette): Modifier {
     val phase = rememberAuroraPhase(palette.auroraAnimated, palette.isDark)
-    val stops = remember { (Aurora.accentStops + Aurora.accentStops.first()).map { it.toComposeColor() } }
+    val stops = remember(palette.extravagant) {
+        val colors = if (palette.extravagant) Aurora.rainbowStops else Aurora.accentStops
+        (colors + colors.first()).map { it.toComposeColor() }
+    }
     return drawWithContent {
         drawContent()
-        val at = phase.value
-        // Three, of which the pill's own clip keeps the inner half: a 1.5dp rim.
-        val rim = 3.dp.toPx()
+        val at = Aurora.lap(phase.value, palette.extravagant)
+        // The pill clips the outer half of the stroke.
+        val rim = (if (palette.extravagant) 5.dp else 3.dp).toPx()
         val brush = Brush.linearGradient(
             colors = stops,
             start = Offset(-at * size.width, -at * size.height),
@@ -314,7 +342,7 @@ fun Modifier.auroraRim(shape: Shape, palette: Palette): Modifier {
 
 /**
  * What lies behind the pages and the home screen: the palette's flat desk, or under Aurora
- * the desk lit by its five glows. One place, so home and editor are the same room.
+ * the desk lit by its glows. One place, so home and editor are the same room.
  *
  * [animate] is for surfaces that actually show the desk. The editor's column sits behind a
  * canvas that draws (and ticks) its own, so it stays still rather than redrawing a covered
@@ -327,7 +355,7 @@ fun Modifier.deskBackground(palette: Palette, animate: Boolean = true): Modifier
     return drawBehind {
         val at = phase.value
         drawRect(palette.bg.toComposeColor())
-        for (glow in Aurora.glowsAt(palette.isDark, at)) {
+        for (glow in Aurora.glowsAt(palette.isDark, at, palette.extravagant)) {
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(glow.colour.toComposeColor(), Color.Transparent),

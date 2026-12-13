@@ -439,6 +439,7 @@
     <string name="theme_oled">OLED</string>
     <string name="theme_aurora">Aurora Dark</string>
     <string name="theme_aurora_light">Aurora Light</string>
+    <string name="theme_dopagaki">Dopagaki</string>
     <string name="pref_aurora_animation">Let the Aurora gradient drift</string>
     <string name="pref_accent_colour">Accent colour</string>
     <string name="pref_start_fullscreen">Start in fullscreen</string>

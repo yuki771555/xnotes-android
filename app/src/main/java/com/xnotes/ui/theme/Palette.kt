@@ -25,6 +25,8 @@ data class Palette(
     /** Whether Aurora's glows drift. The preference rides on the palette so every surface
      *  that draws the desk already knows; battery saver and a live stroke still it regardless. */
     val auroraAnimated: Boolean = true,
+    /** Dopagaki's larger glows, rainbow rims and stronger ink feedback. */
+    val extravagant: Boolean = false,
 ) {
     /** Whether the paper itself is dark, which need not follow the chrome: Aurora's chrome is
      *  dark but its paper stays light, so ink, swatches and typed text key off this, not [isDark]. */
@@ -64,6 +66,7 @@ data class Palette(
             "oled" -> materialOled(m)
             "aurora" -> aurora()
             "aurora_light" -> auroraLight()
+            "dopagaki" -> dopagaki()
             else -> materialDark(m)
         }
 
@@ -142,6 +145,21 @@ data class Palette(
             isDark = true,
             materialColors = MaterialColors.seeded(hex(0x9B72CB), dark = true),
             aurora = true,
+        )
+
+        /** Keep Aurora's bright paper and Material seed under the neon chrome. */
+        fun dopagaki(): Palette = aurora().copy(
+            bg = hex(0x070216),
+            panel = hex(0x160B29),
+            menuBg = hex(0x1B1033),
+            surface = hex(0x261545),
+            surfaceHi = hex(0x382061),
+            border = hex(0x69469A),
+            paperBorder = hex(0xBA65FF),
+            accent = hex(0xFF9DE9),
+            text = hex(0xFBF6FF),
+            textDim = hex(0xD4C3ED),
+            extravagant = true,
         )
 
         /**

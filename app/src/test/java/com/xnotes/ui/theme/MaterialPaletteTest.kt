@@ -13,6 +13,18 @@ class MaterialPaletteTest {
     private fun luminance(c: Rgba): Double =
         (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255.0
 
+    @Test fun dopagakiKeepsAuroraPaperAndOptsIntoNeonChrome() {
+        val m = MaterialColors.seeded(seed, dark = true)
+        val p = Palette.material("dopagaki", m)
+        assertTrue(Palette.appearanceIsDark("dopagaki"))
+        assertTrue(p.isDark && p.aurora && p.extravagant)
+        assertFalse(p.paperIsDark)
+        assertEquals(Rgba(0xF5, 0xF3, 0xFF, 255), p.paper)
+        for (appearance in listOf("system", "dark", "light", "oled", "aurora", "aurora_light")) {
+            assertFalse(Palette.material(appearance, m).extravagant)
+        }
+    }
+
     @Test fun materialAppearanceMapping() {
         val dark = MaterialColors.seeded(seed, dark = true)
         val light = MaterialColors.seeded(seed, dark = false)
