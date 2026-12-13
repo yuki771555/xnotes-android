@@ -70,6 +70,10 @@ fun BoxScope.InkCycleHud(editor: Editor) {
     val context = LocalContext.current
     var visible by remember { mutableStateOf(false) }
     val pop = remember { Animatable(1f) }
+    val rainbow = remember {
+        val stops = Aurora.rainbowStops
+        Brush.sweepGradient((stops + stops.first()).map { it.toComposeColor() })
+    }
     // The count this HUD was composed with: a fresh HUD (a surface switch, a return from the
     // backstage) starts life having already "seen" every past slide, so only a slide that
     // lands while it is on screen raises the pill — not the memory of one from before.
@@ -77,6 +81,7 @@ fun BoxScope.InkCycleHud(editor: Editor) {
     LaunchedEffect(editor.inkCycleShown) {
         if (editor.inkCycleShown == 0 || editor.inkCycleShown == composedWith) return@LaunchedEffect
         visible = true
+        // Turning off gradient drift intentionally restores the normal bounce.
         val boost = palette.extravagant && palette.auroraAnimated && Aurora.motionAllowed(context)
         pop.snapTo(if (boost) 1.25f else 1.14f)
         pop.animateTo(1f, spring(
@@ -120,13 +125,8 @@ fun BoxScope.InkCycleHud(editor: Editor) {
                             .size(size)
                             .then(when {
                                 !armed -> Modifier
-                                palette.extravagant -> {
-                                    val rainbow = remember {
-                                        val stops = Aurora.rainbowStops
-                                        Brush.sweepGradient((stops + stops.first()).map { it.toComposeColor() })
-                                    }
+                                palette.extravagant ->
                                     Modifier.border(3.5.dp, rainbow, CircleShape).padding(4.dp)
-                                }
                                 else -> Modifier.border(
                                     2.5.dp,
                                     (if (palette.aurora) Aurora.ring else palette.text).toComposeColor(),

@@ -147,7 +147,7 @@ data class Palette(
             aurora = true,
         )
 
-        /** Keep Aurora's bright paper and Material seed under the neon chrome. */
+        /** Inherit paper and paperIsDark from Aurora. */
         fun dopagaki(): Palette = aurora().copy(
             bg = hex(0x070216),
             panel = hex(0x160B29),
