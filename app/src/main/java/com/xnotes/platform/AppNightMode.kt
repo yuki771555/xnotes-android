@@ -13,7 +13,7 @@ object AppNightMode {
         told = appearance
         val mode = when (appearance) {
             "light", "aurora_light" -> UiModeManager.MODE_NIGHT_NO
-            "dark", "oled", "aurora" -> UiModeManager.MODE_NIGHT_YES
+            "dark", "oled", "aurora", "dopagaki" -> UiModeManager.MODE_NIGHT_YES
             else -> UiModeManager.MODE_NIGHT_AUTO // "system": no override, the device decides
         }
         context.getSystemService(UiModeManager::class.java)?.setApplicationNightMode(mode)

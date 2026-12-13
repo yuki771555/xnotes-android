@@ -15,6 +15,13 @@ import org.junit.Test
 
 class SettingsTest {
 
+    @Test fun dopagakiAndItsAnimationSettingSurviveARoundTrip() {
+        val settings = Settings(prefs = Preferences(uiAppearance = "dopagaki", auroraAnimation = false))
+        val back = Settings.fromJson(settings.toJson()).prefs
+        assertEquals("dopagaki", back.uiAppearance)
+        assertFalse(back.auroraAnimation)
+    }
+
     @Test fun emptyJsonYieldsDefaults() {
         val s = Settings.fromJson(JSONObject())
         assertEquals(InkPalette.dark, s.toolbarColorsDark)

@@ -12,8 +12,8 @@ import org.json.JSONObject
  * field falls back to its default if missing or malformed.
  */
 data class Preferences(
-    val uiAppearance: String = "system", // "system" (follows OS dark/light) | "dark" | "light" | "oled" | "aurora" | "aurora_light"
-    /** Whether Aurora's gradient drifts. On unless turned off; a live stroke and battery
+    val uiAppearance: String = "system", // "system" (follows OS dark/light) | "dark" | "light" | "oled" | "aurora" | "aurora_light" | "dopagaki"
+    /** Whether Aurora and Dopagaki gradients drift. On unless turned off; a live stroke and battery
      *  saver still it either way. */
     val auroraAnimation: Boolean = true,
     val materialMode: MaterialColourMode = MaterialColourMode.CUSTOM,
@@ -278,7 +278,7 @@ data class Preferences(
         fun fromJson(o: JSONObject?): Preferences {
             if (o == null) return Preferences()
             val appearance = o.optString("ui_appearance", "system")
-                .let { if (it in setOf("dark", "light", "oled", "aurora", "aurora_light")) it else "system" }
+                .let { if (it in setOf("dark", "light", "oled", "aurora", "aurora_light", "dopagaki")) it else "system" }
             val template = o.optString("default_template", "color").let { if (it == "pdf") "pdf" else "color" }
             val zoomLockPan = o.optString("zoom_lock_pan", "single").let { if (it == "double" || it == "none") it else "single" }
             val tapActions = setOf("none", "undo", "redo", "toggle_pan", "toggle_eraser", "toggle_lasso", "toggle_previous", "hide_tabs", "debug", "width_up", "width_down", "color_next", "color_previous", "pen_eraser")
